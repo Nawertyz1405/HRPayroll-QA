@@ -4,6 +4,15 @@ Hệ thống quản lý nhân sự, chấm công và tính lương (React + Node
 
 **Demo:** https://hrpayroll-demo.pages.dev — tài khoản `ceo1`, `hr1`, `acc1`, `nv010`, `sx010`, mật khẩu chung `Demo@12345678` (dữ liệu mẫu).
 
+## Dự án dùng để làm gì
+
+Doanh nghiệp vừa có khối văn phòng vừa có xưởng sản xuất thường chấm công và tính lương bằng Excel, dễ sai và khó kiểm soát. HRPayroll gom toàn bộ quy trình vào một hệ thống:
+
+- Quản lý hồ sơ nhân viên, hợp đồng, phân ca, chấm công, nghỉ phép, tăng ca.
+- Tự tính lương, thuế TNCN, bảo hiểm, thưởng chuyên cần, làm thêm giờ từ bảng công đã khóa.
+- Duyệt nhiều cấp (Kế toán → Giám đốc), phát hành phiếu lương điện tử có PIN.
+- Phân quyền theo vai trò, ghi nhật ký mọi thay đổi; kỳ đã khóa không bị sửa.
+
 ## Cài và chạy
 
 Cần Node.js 22 trở lên.
