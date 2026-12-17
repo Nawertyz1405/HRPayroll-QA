@@ -1,0 +1,7 @@
+{ "url": "https://hrpayroll-demo.pages.dev",
+  "pages": [{ "name": "login", "path": "/", "expect": "Đăng nhập" }],
+  "login": { "path": "/", "user": "#hr-login-username", "pass": "#hr-login-password", "submit": "button.login-submit",
+    "username": "ceo1", "password": "Demo@12345678",
+    "after": [ { "name": "dashboard", "path": "/" }, { "name": "employees", "path": "/employees" }, { "name": "attendance", "path": "/attendance" },
+               { "name": "leave", "path": "/leave" }, { "name": "payroll", "path": "/payroll" }, { "name": "contracts", "path": "/contracts" },
+               { "name": "reports", "path": "/reports" }, { "name": "profile", "path": "/profile" } ] } }
