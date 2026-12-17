@@ -1,0 +1,16 @@
+{
+  "purpose": "Kiểm chứng thực tế giới hạn CPU của tài khoản Cloudflare (Workers) trước khi chọn kiến trúc HRPayroll",
+  "account_workers_subdomain": "<account>.workers.dev",
+  "method": "Worker tạm 'cpu-probe-temp' (nodejs_compat) chạy scryptSync giống auth.mjs (N mặc định) k lần, hoặc vòng lặp số học; gọi từ Internet công cộng; đọc CPU thực từ GraphQL Analytics (workersInvocationsAdaptive); xóa Worker sau khi đo.",
+  "local_reference_cpu": { "scrypt_one_hash_ms": 29.5, "loop_k20_ms": 35.9 },
+  "requests": [
+    { "query": "m=scrypt&k=1", "http": 200 },
+    { "query": "m=scrypt&k=5", "http": 200 },
+    { "query": "m=loop&k=20", "http": 200 },
+    { "query": "m=scrypt&k=30", "http": 200 },
+    { "query": "m=loop&k=200", "http": 200 }
+  ],
+  "graphql_analytics": { "requests": 6, "errors": 0, "status": "success", "cpuTimeP50_us": 194945, "cpuTimeP99_us": 1020448, "max_cpuTime_us": 1020448 },
+  "conclusion": "Trên tài khoản này, request dùng tới ~1,02 s CPU vẫn thành công (0 lỗi 1102). Tài liệu Cloudflare ghi gói Free 10 ms/request; thực tế không bị chặn ở mức đó trong phép thử. Đăng nhập (scrypt ≈ 26–30 ms) và tính lương 200 NV (≈ 36 ms) chạy được, nhưng vì vượt mức tài liệu nên không có bảo đảm hợp đồng – theo dõi lỗi 1102 trong Workers Observability.",
+  "cleanup": "DELETE /workers/scripts/cpu-probe-temp → success"
+}

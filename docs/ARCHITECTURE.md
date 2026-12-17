@@ -33,7 +33,7 @@ Chuyển sang D1 buộc phải viết lại lớp dữ liệu và **làm yếu**
 | Tính lương 200 nhân viên (chỉ phần tính) | ≈ 36 ms | **Vượt** |
 | Đọc danh sách, chấm công, đơn từ | thấp | Đạt |
 
-⇒ Chạy production trên Worker cần **Workers Paid (5 USD/tháng)**; không hạ độ mạnh băm mật khẩu để lách giới hạn. Đây là quyết định chi phí của chủ dự án. Cho tới lúc đó, production giữ Netlify + Supabase.
+⇒ Tài liệu gói Free ghi 10 ms; **đo thực tế ngày 17/12/2026 trên tài khoản này**, request tới ~1,02 s CPU vẫn thành công, 0 lỗi (`evidence/cloudflare-cpu-probe-2026-12-17.json`). Vì vậy bản demo chạy trên gói Free, không hạ độ mạnh băm mật khẩu; nếu Cloudflare áp chặt giới hạn (lỗi 1102 trong Observability) thì cần Workers Paid – đó là quyết định chi phí của chủ dự án.
 
 ## 5. Thành phần chính
 | Thư mục | Vai trò |
