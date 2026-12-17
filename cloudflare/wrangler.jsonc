@@ -19,8 +19,8 @@
   "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "REPLACE_WITH_HYPERDRIVE_ID" }],
   "vars": { "HRPAYROLL_ALLOWED_ORIGIN": "" },
   // Secrets (never in this file): npx wrangler secret put HRPAYROLL_JWT_SECRET
-  "observability": { "enabled": true },
-  // Login (scrypt ≈ 26 ms CPU) and payroll runs (200 employees ≈ 36 ms CPU) exceed the Workers Free 10 ms limit:
-  // this Worker needs Workers Paid. See docs/ARCHITECTURE.md §4.
-  "limits": { "cpu_ms": 30000 }
+  // No "limits.cpu_ms": Workers Free rejects it. Login (scrypt ≈ 26 ms CPU) and payroll runs exceed the documented
+  // 10 ms Free limit, but a measured probe on this account completed requests up to ≈1 s CPU with 0 errors
+  // (docs/evidence/cloudflare-cpu-probe-2026-12-17.json). See docs/ARCHITECTURE.md §4.
+  "observability": { "enabled": true }
 }
