@@ -1,17 +1,92 @@
-name: Deploy HRPayroll to Cloudflare (manual)
-on: { workflow_dispatch: {} }
-permissions: { contents: read }
+name: Deploy HRPayroll demo to Cloudflare
+# Worker + Workers Static Assets, database = ONE PostgreSQL reached through Hyperdrive.
+# Secrets (Settings → Secrets and variables → Actions):
+#   CLOUDFLARE_API_TOKEN  Workers Scripts:Edit, Hyperdrive:Edit, Account Settings:Read
+#   DATABASE_URL          postgres://… of the DEMO database (synthetic data only, never real HR data)
+# The Worker's JWT secret is generated in CI the first time and never printed.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['docs/**', 'QA_REPORT/**', '**/*.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: deploy-production
+env:
+  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+  CLOUDFLARE_ACCOUNT_ID: 55f9697516d04652d71dc75765f2bcf0
+  DATABASE_URL: ${{ secrets.DATABASE_URL }}
+  APP_URL: https://hrpayroll.<account>.workers.dev
+  WRANGLER: npx wrangler --config cloudflare/wrangler.jsonc
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    environment: production
+    timeout-minutes: 40
     steps:
+      - name: Check secrets
+        id: ok
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$DATABASE_URL" ]; then
+            echo "::warning::Thiếu CLOUDFLARE_API_TOKEN hoặc DATABASE_URL – bỏ qua deploy."
+            echo "go=false" >> "$GITHUB_OUTPUT"; else echo "go=true" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/checkout@v4
+        if: steps.ok.outputs.go == 'true'
       - uses: actions/setup-node@v4
-        with: { node-version: '22' }
-      - run: npm ci --no-audit --no-fund && npm ci --prefix 04_FRONTEND_WEB --no-audit --no-fund
-      - run: npm run test:offline
-      - run: npm run cf:deploy
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        if: steps.ok.outputs.go == 'true'
+        with:
+          node-version: 22
+      - name: Install + offline tests (gate)
+        if: steps.ok.outputs.go == 'true'
+        run: |
+          npm ci --no-audit --no-fund && npm ci --prefix 04_FRONTEND_WEB --no-audit --no-fund
+          npm run test:offline
+      - name: Schema (install.sql) when the demo database is empty
+        if: steps.ok.outputs.go == 'true'
+        run: |
+          sudo apt-get install -y -qq postgresql-client > /dev/null
+          ready=$(psql "$DATABASE_URL" -tAc "select to_regclass('public.hrp_employees') is not null")
+          echo "schema present: $ready"
+          if [ "$ready" != "t" ]; then
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "DO \$\$BEGIN IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon NOLOGIN; END IF; IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF; END\$\$"
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f 02_CO_SO_DU_LIEU/install.sql
+          fi
+      - name: Hyperdrive config (create once, reuse by name)
+        if: steps.ok.outputs.go == 'true'
+        run: |
+          id=$($WRANGLER hyperdrive list 2>/dev/null | awk -F'│' '/hrpayroll-db/ {gsub(/ /,"",$2); print $2}' | head -1)
+          if [ -z "$id" ]; then
+            $WRANGLER hyperdrive create hrpayroll-db --connection-string="$DATABASE_URL" > /tmp/hd.txt
+            id=$(grep -oE '[0-9a-f]{32}' /tmp/hd.txt | head -1)
+          fi
+          test -n "$id"
+          sed -i "s/REPLACE_WITH_HYPERDRIVE_ID/$id/" cloudflare/wrangler.jsonc
+          echo "hyperdrive=$id"
+      - name: Build frontend + deploy Worker
+        if: steps.ok.outputs.go == 'true'
+        run: |
+          npm run build
+          $WRANGLER deploy --var HRPAYROLL_ENVIRONMENT:demo
+      - name: Worker secrets (generated when missing, never printed)
+        if: steps.ok.outputs.go == 'true'
+        run: |
+          have=$($WRANGLER secret list --format json)
+          echo "$have" | grep -q '"HRPAYROLL_JWT_SECRET"' || openssl rand -base64 48 | tr -d '\n' | $WRANGLER secret put HRPAYROLL_JWT_SECRET
+      - name: Demo data (bootstrap once, then remove the one-time setup key)
+        if: steps.ok.outputs.go == 'true'
+        run: |
+          n=$(psql "$DATABASE_URL" -tAc "select count(*) from public.hrp_employees")
+          echo "employees=$n"
+          if [ "$n" = "0" ]; then
+            key=$(openssl rand -hex 24)
+            printf '%s' "$key" | $WRANGLER secret put HRPAYROLL_SETUP_KEY
+            sleep 10
+            curl -fsS -X POST "$APP_URL/api/setup/bootstrap" -H "x-setup-key: $key" -H 'content-type: application/json' -d '{"history":true}' -o /dev/null
+            $WRANGLER secret delete HRPAYROLL_SETUP_KEY --force || true
+          fi
+      - name: Smoke test (production URL)
+        if: steps.ok.outputs.go == 'true'
+        run: |
+          sleep 5
+          curl -fsS "$APP_URL/api/health"; echo
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$APP_URL/")" = "200"
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$APP_URL/api/auth/me")" = "401"
