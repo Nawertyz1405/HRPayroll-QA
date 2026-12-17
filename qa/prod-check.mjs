@@ -46,8 +46,17 @@ for (const [vp, viewport] of [['desktop', { width: 1366, height: 860 }], ['mobil
     await page.goto(cfg.url + l.path, { waitUntil: 'networkidle' });
     await page.fill(l.user, l.username);
     await page.fill(l.pass, password ?? '');
-    await Promise.all([page.waitForLoadState('networkidle'), page.click(l.submit)]);
-    await page.waitForTimeout(1500);
+    const t0 = Date.now();
+    await page.click(l.submit);
+    // Logged in = the password field is gone (the app left the login form). A slow login must not be
+    // cut off by the next navigation, and a failed login must fail the check instead of passing silently.
+    let loggedIn = true;
+    try { await page.waitForSelector(l.pass, { state: 'detached', timeout: 30000 }); } catch { loggedIn = false; }
+    await page.waitForLoadState('networkidle').catch(() => {});
+    const shot = `${vp}-login-result.png`;
+    await page.screenshot({ path: path.join(out, shot), fullPage: false });
+    results.push({ viewport: vp, name: 'login-result', path: l.path, status: null, ok: loggedIn, load_ms: Date.now() - t0, overflow_px: 0, expect: 'left the login form', expect_found: loggedIn, console_errors: [], server_errors: [], screenshot: shot });
+    if (!loggedIn) { await ctx.close(); continue; }
     for (const pg of l.after) await visit(page, vp, pg);
   }
   await ctx.close();
