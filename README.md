@@ -1,14 +1,35 @@
-# HRPayroll
+# HRPayroll – Quản lý nhân sự, chấm công và tính lương
 
-[Hồ sơ kiểm thử và minh chứng](QA_PORTFOLIO.md)
+[![HRPayroll CI](https://github.com/Nawertyz1405/HRPayroll-QA/actions/workflows/ci.yml/badge.svg)](https://github.com/Nawertyz1405/HRPayroll-QA/actions/workflows/ci.yml)
+[![Deploy](https://github.com/Nawertyz1405/HRPayroll-QA/actions/workflows/deploy-cloudflare.yml/badge.svg)](https://github.com/Nawertyz1405/HRPayroll-QA/actions/workflows/deploy-cloudflare.yml)
+[![Production check](https://github.com/Nawertyz1405/HRPayroll-QA/actions/workflows/prod-check.yml/badge.svg)](https://github.com/Nawertyz1405/HRPayroll-QA/actions/workflows/prod-check.yml)
 
 Hệ thống quản lý nhân sự, chấm công và tính lương cho doanh nghiệp có khối văn phòng và khối sản xuất: hồ sơ nhân viên, hợp đồng, phân ca, chấm công, đơn từ, làm thêm giờ, khóa công, chính sách thuế/bảo hiểm, bảng lương, phiếu lương điện tử, báo cáo và nhật ký. Dữ liệu dự án bắt đầu từ 01/07/2026.
 
-## Phạm vi kiểm thử ngày 17/12/2026
+## Demo trực tuyến
 
-54/54 nhóm kiểm tra PostgreSQL 17 đạt. Bộ kiểm thử phát hiện 111/111 biến thể lỗi. Đối chiếu phản hồi API và dữ liệu chấm công khi 10 yêu cầu được gửi đồng thời.
+**https://hrpayroll-demo.pages.dev** — Cloudflare Workers + Hyperdrive + PostgreSQL 17 (Neon, gói Free, Singapore). Dữ liệu tổng hợp: 200 nhân viên, 15 tài khoản, 28.792 lượt chấm công, 5 kỳ lương đã khóa, 991 phiếu lương (không phải dữ liệu nhân sự thật).
 
-**Giới hạn** — Dữ liệu demo. Chưa nghiệm thu chính sách để chi trả thực tế.
+Mật khẩu chung cho mọi tài khoản demo: `Demo@12345678`. Gợi ý: `ceo1` (Giám đốc), `acc1` (Kế toán), `hr1` (Nhân sự), `nv010` (Nhân viên), `sx010` (Công nhân) — chi tiết quyền ở bảng bên dưới.
+
+| Bảng lương (máy tính) | Tổng quan (điện thoại) |
+|---|---|
+| ![Bảng lương](docs/evidence/production/2026-12-17/desktop-payroll.png) | <img src="docs/evidence/production/2026-12-17/mobile-dashboard.png" width="260" alt="Tổng quan trên điện thoại"> |
+
+## Kết quả kiểm thử (17/12/2026)
+
+| Hạng mục | Kết quả | Minh chứng |
+|---|---|---|
+| Nhóm kiểm tra trên PostgreSQL 17 thật | 54/54 | [QA_PORTFOLIO.md](QA_PORTFOLIO.md) |
+| Mutation testing | 111/111 biến thể lỗi bị phát hiện | `npm run test:mutation` |
+| Thưởng chuyên cần 500.000 đ (đủ công, không đi muộn) + thưởng khác cộng thêm | đạt, gồm mốc 20/21 phút | `05_KIEM_THU/53*.test.mjs` |
+| Đồng thời: 10 yêu cầu chấm công cùng lúc | không trùng, không mất | [QA_PORTFOLIO.md](QA_PORTFOLIO.md) |
+| Cloudflare Worker + Hyperdrive, E2E cục bộ | 10/10 | `npm run cf:e2e` |
+| Production, Chromium desktop + mobile, đăng nhập Giám đốc thật | 20/20 trang, 0 lỗi console/server, 0 tràn ngang | [docs/evidence/production/](docs/evidence/production/) |
+
+**Giới hạn:** dữ liệu demo; chưa nghiệm thu chính sách thuế/bảo hiểm để chi trả lương thật. Lần mở đầu sau thời gian nghỉ chậm (đo được tới 21–25 s) vì Neon Free tạm dừng database khi không dùng; khi đã chạy, các trang tải trong khoảng 2–7 s.
+
+## Tổng quan nghiệp vụ
 
 **Quy trình lương:** khóa công → tính lương → đối soát công, OT, phụ cấp, thuế, bảo hiểm → trình duyệt (Kế toán) → Ban Giám đốc duyệt → Kế toán phát hành → chi trả theo bảng đã duyệt. Bảng lương nháp có thể bổ sung nhân viên còn thiếu, tính lại các dòng lệch dữ liệu và rà soát miễn thuế OT/làm đêm; bảng bị từ chối được Kế toán mở lại để đối soát. Bảng đã phát hành không bị sửa.
 
@@ -79,11 +100,24 @@ Chạy riêng các ca hồi quy bằng `node --test 05_KIEM_THU/48*.test.mjs 05_
 - Theo nhóm: `npm run test:offline`, `npm run test:payroll-period`, `npm run test:business`, `npm run test:security`, `npm run test:srs`, `npm run test:realdb` (PostgreSQL 17 tạm), `npm run test:coverage`, `npm run test:mutation`, `npm run check:netlify`.
 - `npm run qa` chạy kiểm nghiệm nhanh; runner trả mã lỗi nếu còn hạng mục chưa được nghiệm thu, kể cả khi các bài đã chạy đều đạt.
 
-## Cloudflare Workers và Hyperdrive
+## Triển khai Cloudflare (bản demo trực tuyến)
 
-Chạy thử bằng `npm run cf:e2e`. Xem [kiến trúc](docs/ARCHITECTURE.md) và [triển khai](docs/DEPLOYMENT.md).
+Workflow `.github/workflows/deploy-cloudflare.yml` chạy khi push lên `main`:
+kiểm thử offline (chặn deploy nếu lỗi) → cài `install.sql` nếu database trống → tạo/dùng lại Hyperdrive `hrpayroll-db`
+→ build giao diện + `wrangler deploy` (Worker `hrpayroll`, `HRPAYROLL_ENVIRONMENT=demo`) → tạo `HRPAYROLL_JWT_SECRET` nếu chưa có
+→ nạp dữ liệu demo một lần bằng `06_CONG_CU/tao_du_lieu_demo.mjs` từ máy chạy CI → smoke test `/api/health`.
+Sau đó `prod-check.yml` đăng nhập bằng Chromium (desktop + mobile), ghi lỗi console/server, thời gian tải, tràn ngang và ảnh chụp vào `docs/evidence/production/`.
 
-## Triển khai Netlify
+| Thành phần | Giá trị |
+|---|---|
+| Địa chỉ công khai | `https://hrpayroll-demo.pages.dev` (Pages chỉ chuyển tiếp tới Worker; `workers.dev` tắt) |
+| Database | PostgreSQL 17 trên Neon Free (một database chính thức), truy cập qua Hyperdrive |
+| Secret GitHub | `CLOUDFLARE_API_TOKEN`, `DATABASE_URL` (không bao giờ ghi vào repo) |
+
+Vì sao không dùng D1: nghiệp vụ lương cần 25 bảng PostgreSQL, trigger khóa sổ và khóa dòng chống tính lương trùng; D1 (SQLite) không giữ được các bảo đảm này nên giữ PostgreSQL và nối qua Hyperdrive.
+CPU: tài liệu Workers Free ghi 10 ms/yêu cầu; đăng nhập (scrypt) và tính lương cần nhiều hơn. Đo thực tế trên tài khoản này, yêu cầu tới ≈1 s CPU vẫn chạy (0 lỗi) — [docs/evidence/cloudflare-cpu-probe-2026-12-17.json](docs/evidence/cloudflare-cpu-probe-2026-12-17.json); việc nạp toàn bộ lịch sử (≈2 s CPU) vượt giới hạn nên chạy từ CI. Chi tiết: [kiến trúc](docs/ARCHITECTURE.md), [triển khai](docs/DEPLOYMENT.md).
+
+## Triển khai Netlify (bản cũ, vẫn giữ)
 
 Dùng thư mục này làm thư mục gốc của dự án. Netlify đọc `netlify.toml` để cài dependency frontend, build Vite và đóng gói API. Chỉ đặt `SUPABASE_DATABASE_URL` và `HRPAYROLL_JWT_SECRET` trong biến server của Netlify. Chi tiết: [Hướng dẫn triển khai](01_TAI_LIEU/03_HUONG_DAN_TRIEN_KHAI.md). Sau khi triển khai, `/api/health` phải trả HTTP 200 với `schema_ready: true`.
 
@@ -92,3 +126,7 @@ Dùng thư mục này làm thư mục gốc của dự án. Netlify đọc `netl
 `npm start` chạy PostgreSQL demo riêng. Để local dùng cùng dữ liệu với Netlify hoặc môi trường staging, cấu hình cùng `SUPABASE_DATABASE_URL` và các biến backend tương ứng, gồm `HRPAYROLL_JWT_SECRET` và các thiết lập chế độ nghiệp vụ. Sau đó chạy `npm start -- --shared-db --no-open`. Đặt biến môi trường ở hệ điều hành hoặc dùng Node 22+ với `node --env-file=.env 06_CONG_CU/chay_fullstack.mjs --shared-db --no-open`. Chỉ dùng nội bộ. File .env không thuộc gói triển khai hay frontend.
 
 Với database đã có schema 005, chạy `02_CO_SO_DU_LIEU/migrations/20261205_production_team.sql` trên database mục tiêu và triển khai cùng revision trên Netlify. Kiểm tra /api/health ở cả hai đầu phải có schema_version 006-production-team. Cùng phiên bản schema không đủ để xác nhận cùng dữ liệu, vì vậy cần chọn cùng database và đối chiếu bằng tài khoản staging. Shared mode chỉ kiểm tra schema khi khởi động, không seed, migrate hay reset database chung tự động. Các thao tác ghi ở local trong chế độ này tác động trực tiếp lên database dùng chung.
+
+## Tác giả
+
+Nawertyz1405 — đồ án dùng trong hồ sơ xin việc (phát triển + QA).
