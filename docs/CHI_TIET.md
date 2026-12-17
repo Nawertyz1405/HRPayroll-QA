@@ -14,18 +14,18 @@ Mật khẩu chung cho mọi tài khoản demo: `Demo@12345678`. Gợi ý: `ceo1
 
 | Bảng lương (máy tính) | Tổng quan (điện thoại) |
 |---|---|
-| ![Bảng lương](docs/evidence/production/2026-12-17/desktop-payroll.png) | <img src="docs/evidence/production/2026-12-17/mobile-dashboard.png" width="260" alt="Tổng quan trên điện thoại"> |
+| ![Bảng lương](evidence/production/2026-12-17/desktop-payroll.png) | <img src="evidence/production/2026-12-17/mobile-dashboard.png" width="260" alt="Tổng quan trên điện thoại"> |
 
 ## Kết quả kiểm thử (17/12/2026)
 
 | Hạng mục | Kết quả | Minh chứng |
 |---|---|---|
-| Nhóm kiểm tra trên PostgreSQL 17 thật | 54/54 | [QA_PORTFOLIO.md](QA_PORTFOLIO.md) |
+| Nhóm kiểm tra trên PostgreSQL 17 thật | 54/54 | [QA_PORTFOLIO.md](../QA_PORTFOLIO.md) |
 | Mutation testing | 111/111 biến thể lỗi bị phát hiện | `npm run test:mutation` |
 | Thưởng chuyên cần 500.000 đ (đủ công, không đi muộn) + thưởng khác cộng thêm | đạt, gồm mốc 20/21 phút | `05_KIEM_THU/53*.test.mjs` |
-| Đồng thời: 10 yêu cầu chấm công cùng lúc | không trùng, không mất | [QA_PORTFOLIO.md](QA_PORTFOLIO.md) |
+| Đồng thời: 10 yêu cầu chấm công cùng lúc | không trùng, không mất | [QA_PORTFOLIO.md](../QA_PORTFOLIO.md) |
 | Cloudflare Worker + Hyperdrive, E2E cục bộ | 10/10 | `npm run cf:e2e` |
-| Production, Chromium desktop + mobile, đăng nhập Giám đốc thật | 20/20 trang, 0 lỗi console/server, 0 tràn ngang | [docs/evidence/production/](docs/evidence/production/) |
+| Production, Chromium desktop + mobile, đăng nhập Giám đốc thật | 20/20 trang, 0 lỗi console/server, 0 tràn ngang | [docs/evidence/production/](evidence/production/) |
 
 **Giới hạn:** dữ liệu demo; chưa nghiệm thu chính sách thuế/bảo hiểm để chi trả lương thật. Lần mở đầu sau thời gian nghỉ chậm (đo được tới 21–25 s) vì Neon Free tạm dừng database khi không dùng; khi đã chạy, các trang tải trong khoảng 2–7 s.
 
@@ -33,7 +33,7 @@ Mật khẩu chung cho mọi tài khoản demo: `Demo@12345678`. Gợi ý: `ceo1
 
 **Quy trình lương:** khóa công → tính lương → đối soát công, OT, phụ cấp, thuế, bảo hiểm → trình duyệt (Kế toán) → Ban Giám đốc duyệt → Kế toán phát hành → chi trả theo bảng đã duyệt. Bảng lương nháp có thể bổ sung nhân viên còn thiếu, tính lại các dòng lệch dữ liệu và rà soát miễn thuế OT/làm đêm; bảng bị từ chối được Kế toán mở lại để đối soát. Bảng đã phát hành không bị sửa.
 
-Đây là sản phẩm đồ án: không dùng để chi trả lương thật khi các phiên bản chính sách thuế/bảo hiểm chưa được người có thẩm quyền xác minh trong hệ thống. Kết quả kiểm thử và quy tắc nghiệp vụ: [Kết quả kiểm thử](01_TAI_LIEU/01_KET_QUA_KIEM_THU.md). Tài liệu đặc tả (SRS, User Story, mô hình hóa) trong `01_TAI_LIEU/Word/`.
+Đây là sản phẩm đồ án: không dùng để chi trả lương thật khi các phiên bản chính sách thuế/bảo hiểm chưa được người có thẩm quyền xác minh trong hệ thống. Kết quả kiểm thử và quy tắc nghiệp vụ: [Kết quả kiểm thử](../01_TAI_LIEU/01_KET_QUA_KIEM_THU.md). Tài liệu đặc tả (SRS, User Story, mô hình hóa) trong `01_TAI_LIEU/Word/`.
 
 ## Cấu trúc dự án
 
@@ -69,14 +69,14 @@ Trình chạy bật PostgreSQL 17 cục bộ, tạo schema và nạp dữ liệu
 | Giám đốc | `ceo1` | **Duyệt hoặc từ chối** bảng lương (không phát hành), duyệt đơn của Trưởng phòng/Quản đốc, xem phần bảo hiểm doanh nghiệp |
 | Quản trị | `admin` | Quản lý tài khoản, xem nhật ký; không duyệt và không xem dữ liệu nghiệp vụ |
 
-Mật khẩu chỉ dùng cho demo là `Demo@12345678`. Danh sách tài khoản còn lại có trong [Tài khoản demo](01_TAI_LIEU/05_TAI_KHOAN_DEMO.md). Các kênh FaceID, vân tay và GPS/Wi-Fi trong bản demo dùng dữ liệu mô phỏng.
+Mật khẩu chỉ dùng cho demo là `Demo@12345678`. Danh sách tài khoản còn lại có trong [Tài khoản demo](../01_TAI_LIEU/05_TAI_KHOAN_DEMO.md). Các kênh FaceID, vân tay và GPS/Wi-Fi trong bản demo dùng dữ liệu mô phỏng.
 
 ## Dữ liệu
 
 - `02_CO_SO_DU_LIEU/install.sql` cài các bảng, khóa, RLS và trigger; chạy lại nhiều lần an toàn. Cài đặt trên PostgreSQL mới cần các role `anon` và `authenticated` mà Supabase cung cấp sẵn.
 - Mọi lệnh sinh dữ liệu mẫu chỉ chạy khi `HRPAYROLL_ENVIRONMENT=demo` (riêng `npm start` tự đặt cho CSDL cục bộ của nó).
 - `npm run seed:demo` nạp 200 nhân viên, 15 tài khoản và dữ liệu theo kỳ **từ 01/07/2026** (kỳ 07/2026: 01/07–25/07; kỳ 08/2026: 26/07–25/08; sau đó 26–25) trên cơ sở dữ liệu demo mới đã cài schema; các kỳ đã kết thúc được khóa và phát hành lương giả lập, kỳ hiện tại để mở. Mốc đổi được bằng `HRPAYROLL_PROJECT_START`. Tác vụ từ chối chạy lại khi đã có tài khoản.
-- Với cơ sở dữ liệu đang có: sao lưu, chạy thử trên bản sao rồi chạy lại `install.sql` (xem [Hướng dẫn triển khai](01_TAI_LIEU/03_HUONG_DAN_TRIEN_KHAI.md), Trường hợp B). Không chạy seed vào cơ sở dữ liệu có sẵn; kỳ đã phát hành giữ nguyên.
+- Với cơ sở dữ liệu đang có: sao lưu, chạy thử trên bản sao rồi chạy lại `install.sql` (xem [Hướng dẫn triển khai](../01_TAI_LIEU/03_HUONG_DAN_TRIEN_KHAI.md), Trường hợp B). Không chạy seed vào cơ sở dữ liệu có sẵn; kỳ đã phát hành giữ nguyên.
 
 ## Quy tắc chuyên cần và tăng ca
 
@@ -96,7 +96,7 @@ Chạy riêng các ca hồi quy bằng `node --test 05_KIEM_THU/48*.test.mjs 05_
 
 ## Kiểm thử
 
-- Toàn bộ: `npm run test:all` (Windows: `TEST_ALL.bat`). Báo cáo tạo trong `qa-results/index.html`. Nếu không tải được Chromium của Playwright, đặt `HRP_CHROME_PATH` tới Chrome đã cài. Hướng dẫn chi tiết: [HUONG_DAN_AUTO_TEST.md](HUONG_DAN_AUTO_TEST.md).
+- Toàn bộ: `npm run test:all` (Windows: `TEST_ALL.bat`). Báo cáo tạo trong `qa-results/index.html`. Nếu không tải được Chromium của Playwright, đặt `HRP_CHROME_PATH` tới Chrome đã cài. Hướng dẫn chi tiết: [HUONG_DAN_AUTO_TEST.md](../HUONG_DAN_AUTO_TEST.md).
 - Theo nhóm: `npm run test:offline`, `npm run test:payroll-period`, `npm run test:business`, `npm run test:security`, `npm run test:srs`, `npm run test:realdb` (PostgreSQL 17 tạm), `npm run test:coverage`, `npm run test:mutation`, `npm run check:netlify`.
 - `npm run qa` chạy kiểm nghiệm nhanh; runner trả mã lỗi nếu còn hạng mục chưa được nghiệm thu, kể cả khi các bài đã chạy đều đạt.
 
@@ -115,11 +115,11 @@ Sau đó `prod-check.yml` đăng nhập bằng Chromium (desktop + mobile), ghi 
 | Secret GitHub | `CLOUDFLARE_API_TOKEN`, `DATABASE_URL` (không bao giờ ghi vào repo) |
 
 Vì sao không dùng D1: nghiệp vụ lương cần 25 bảng PostgreSQL, trigger khóa sổ và khóa dòng chống tính lương trùng; D1 (SQLite) không giữ được các bảo đảm này nên giữ PostgreSQL và nối qua Hyperdrive.
-CPU: tài liệu Workers Free ghi 10 ms/yêu cầu; đăng nhập (scrypt) và tính lương cần nhiều hơn. Đo thực tế trên tài khoản này, yêu cầu tới ≈1 s CPU vẫn chạy (0 lỗi) — [docs/evidence/cloudflare-cpu-probe-2026-12-17.json](docs/evidence/cloudflare-cpu-probe-2026-12-17.json); việc nạp toàn bộ lịch sử (≈2 s CPU) vượt giới hạn nên chạy từ CI. Chi tiết: [kiến trúc](docs/ARCHITECTURE.md), [triển khai](docs/DEPLOYMENT.md).
+CPU: tài liệu Workers Free ghi 10 ms/yêu cầu; đăng nhập (scrypt) và tính lương cần nhiều hơn. Đo thực tế trên tài khoản này, yêu cầu tới ≈1 s CPU vẫn chạy (0 lỗi) — [docs/evidence/cloudflare-cpu-probe-2026-12-17.json](evidence/cloudflare-cpu-probe-2026-12-17.json); việc nạp toàn bộ lịch sử (≈2 s CPU) vượt giới hạn nên chạy từ CI. Chi tiết: [kiến trúc](ARCHITECTURE.md), [triển khai](DEPLOYMENT.md).
 
 ## Triển khai Netlify (bản cũ, vẫn giữ)
 
-Dùng thư mục này làm thư mục gốc của dự án. Netlify đọc `netlify.toml` để cài dependency frontend, build Vite và đóng gói API. Chỉ đặt `SUPABASE_DATABASE_URL` và `HRPAYROLL_JWT_SECRET` trong biến server của Netlify. Chi tiết: [Hướng dẫn triển khai](01_TAI_LIEU/03_HUONG_DAN_TRIEN_KHAI.md). Sau khi triển khai, `/api/health` phải trả HTTP 200 với `schema_ready: true`.
+Dùng thư mục này làm thư mục gốc của dự án. Netlify đọc `netlify.toml` để cài dependency frontend, build Vite và đóng gói API. Chỉ đặt `SUPABASE_DATABASE_URL` và `HRPAYROLL_JWT_SECRET` trong biến server của Netlify. Chi tiết: [Hướng dẫn triển khai](../01_TAI_LIEU/03_HUONG_DAN_TRIEN_KHAI.md). Sau khi triển khai, `/api/health` phải trả HTTP 200 với `schema_ready: true`.
 
 ## Chạy local cùng database với website
 
