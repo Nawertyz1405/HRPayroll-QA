@@ -3,6 +3,9 @@
   "name": "hrpayroll",
   "main": "worker.mjs",
   "compatibility_date": "2026-11-01",
+  // Public URL is <project>.pages.dev (Pages project forwarding to this Worker through a service binding).
+  "workers_dev": false,
+  "preview_urls": false,
   "compatibility_flags": ["nodejs_compat"],
   "assets": {
     "directory": "../04_FRONTEND_WEB/dist",
