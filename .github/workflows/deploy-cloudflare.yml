@@ -71,18 +71,19 @@ jobs:
         run: |
           have=$($WRANGLER secret list --format json)
           echo "$have" | grep -q '"HRPAYROLL_JWT_SECRET"' || openssl rand -base64 48 | tr -d '\n' | $WRANGLER secret put HRPAYROLL_JWT_SECRET
-      - name: Demo data (bootstrap once, then remove the one-time setup key)
+      - name: Demo data (seeded once from the runner; the Worker never holds a setup key)
         if: steps.ok.outputs.go == 'true'
+        env:
+          HRPAYROLL_ENVIRONMENT: demo
         run: |
+          $WRANGLER secret delete HRPAYROLL_SETUP_KEY --force >/dev/null 2>&1 || true
           n=$(psql "$DATABASE_URL" -tAc "select count(*) from public.hrp_employees")
           echo "employees=$n"
           if [ "$n" = "0" ]; then
-            key=$(openssl rand -hex 24)
-            printf '%s' "$key" | $WRANGLER secret put HRPAYROLL_SETUP_KEY
-            sleep 10
-            curl -fsS -X POST "$APP_URL/api/setup/bootstrap" -H "x-setup-key: $key" -H 'content-type: application/json' -d '{"history":true}' -o /dev/null
-            $WRANGLER secret delete HRPAYROLL_SETUP_KEY --force || true
+            # Full history (many locked periods) needs seconds of CPU: run the repo's operator tool here, not in the Worker.
+            SUPABASE_DATABASE_URL="$DATABASE_URL" node 06_CONG_CU/tao_du_lieu_demo.mjs | sed -E 's/"temporary_password":"[^"]*"/"temporary_password":"***"/'
           fi
+          psql "$DATABASE_URL" -tAc "select 'employees='||(select count(*) from hrp_employees)||' users='||(select count(*) from hrp_users)||' locked_periods='||(select count(*) from hrp_periods where status='locked')||' payslips='||(select count(*) from hrp_payslips)"
       - name: Smoke test (production URL)
         if: steps.ok.outputs.go == 'true'
         run: |
