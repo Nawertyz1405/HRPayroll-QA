@@ -1,3 +1,4 @@
+import {addOTContract} from './lib/ot-fixture.mjs';
 // punch engine with a controlled clock (Date is replaced in this test process only): late check-in,
 // office OT after 18:00, overnight production shift closing after midnight with a production order, simulated
 // device events (replay-safe) and the simulated GPS/Wi-Fi channel. No real device/biometric is claimed.
@@ -20,12 +21,13 @@ const at = (date, hm) => `${date}T${hm}:00+07:00`;
 const loginAt = async (u, iso) => { setClock(iso); return h.login(u); };
 const D = nextDow(addDays(realToday, 2), 3); // a Wednesday in the open period
 
-test('office: late check-in and OT after 18:00 recorded as pending weekday OT', async () => {
+test('office: late check-in and staying late cannot create production OT', async () => {
   const e = emp('NV010');
   for (const a of (await db.all('attendance')).filter(a => a.employee_id === e.id && a.work_date >= D)) await db.remove('attendance', a.id);
+  await addOTContract(db,e);
   const manager=await loginAt('head4',at(D,'08:00'));
-  const plan=await post('/overtime-assignments',manager,{employee_codes:['NV010'],work_date:D,start_time:'18:00',end_time:'19:00'});
-  assert.equal(plan.status,200,JSON.stringify(plan.data));
+  const plan=await post('/overtime-assignments',manager,{employee_codes:['NV010'],work_date:D,start_time:'18:00',end_time:'19:00',reason:'Tăng ca theo kế hoạch'});
+  assert.equal(plan.status,403,JSON.stringify(plan.data));
   let t = await loginAt('nv010', at(D, '08:20'));
   const pin = await post('/attendance/punch', t, { kind: 'in' }); assert.equal(pin.status, 200, JSON.stringify(pin.data));
   const row = (await db.all('attendance')).find(a => a.employee_id === e.id && a.work_date === D);
@@ -33,8 +35,7 @@ test('office: late check-in and OT after 18:00 recorded as pending weekday OT', 
   t = await loginAt('nv010', at(D, '19:10'));
   assert.equal((await post('/attendance/punch', t, { kind: 'out' })).status, 200);
   const ot = (await db.all('overtime')).filter(o => o.employee_id === e.id && o.work_date === D);
-  assert.equal(ot[0]?.assignment_id,plan.data.assigned[0].id);
-  assert.equal(ot.length, 1); assert.equal(ot[0].minutes, 60, '18:00-19:10 rounded down to 30-minute blocks'); assert.equal(ot[0].status, 'pending'); assert.equal(ot[0].day_type, 'weekday');
+  assert.equal(ot.length, 0);
   assert.equal((await db.all('attendance')).find(a => a.id === row.id).status, 'late');
 });
 
@@ -63,8 +64,9 @@ test('default production Sunday records actual approved-plan attendance as pendi
   const e=emp('SX010');
   const manager = e.department_id===emp('SX001').department_id?'fm1':'fm2';
   const supervisor=await loginAt(manager,at(sunday,'07:00'));
+  await addOTContract(db,e);
   const assigned=await post('/overtime-assignments',supervisor,{
-    employee_codes:[e.code],work_date:sunday,start_time:'08:00',end_time:'14:00',
+    employee_codes:[e.code],work_date:sunday,start_time:'08:00',end_time:'14:00',reason:'Tăng ca theo kế hoạch',
   });
   assert.equal(assigned.status,200,JSON.stringify(assigned.data));
   assert.deepEqual(assigned.data.warnings,[]);
@@ -109,7 +111,11 @@ test('simulated device events are replay-safe; GPS/Wi-Fi channel validates locat
     // GPS/Wi-Fi (simulated): needs configured sites and trusted Wi-Fi
     const nv = await loginAt('nv010', at(addDays(D3, 1), '08:00'));
     assert.equal((await post('/attendance/punch', nv, { kind: 'in', channel: 'sms' })).status, 422);
-    assert.equal((await post('/attendance/punch', nv, { kind: 'in', channel: 'gps' })).status, 409, 'not configured');
+    delete process.env.HRPAYROLL_GPS_SITES; delete process.env.HRPAYROLL_TRUSTED_WIFI;
+    assert.equal((await call('/attendance/channels', { token: nv })).data.gps_wifi,true,'demo defaults match local');
+    process.env.HRPAYROLL_GPS_SITES=''; process.env.HRPAYROLL_TRUSTED_WIFI='';
+    assert.equal((await call('/attendance/channels', { token: nv })).data.gps_wifi,false);
+    assert.equal((await post('/attendance/punch', nv, { kind: 'in', channel: 'gps' })).status, 409, 'explicitly disabled configuration');
     process.env.HRPAYROLL_GPS_SITES = JSON.stringify([{ name: 'VP', lat: 10.77, lng: 106.7, radius_m: 200 }]);
     process.env.HRPAYROLL_TRUSTED_WIFI = 'aa:bb:cc:dd:ee:ff';
     const g = body => post('/attendance/punch', nv, { kind: 'in', channel: 'gps', lat: 10.77, lng: 106.7, accuracy_m: 10, wifi_bssid: 'aa:bb:cc:dd:ee:ff', ...body });

@@ -51,8 +51,13 @@ try{
   await nav.locator('a[href="/leave"]').click();await page.waitForLoadState('networkidle');await expect(page.getByRole('button',{name:'Duyệt',exact:true})).toHaveCount(0);}
  // foreman: OT assignment for production workers of the workshop
  if(username==='fm1'){await nav.locator('a[href="/leave"]').click();await expect(page.getByText('Phân công tăng ca',{exact:true})).toBeVisible({timeout:30000});
-  await expect(page.getByLabel('Lệnh sản xuất',{exact:true})).toBeVisible();await expect(page.locator('label:has(input[type=checkbox])').filter({hasText:/^SX\d+/}).first()).toBeVisible();
-  await expect(page.locator('label:has(input[type=checkbox])').filter({hasText:/^NV\d+/})).toHaveCount(0);
+  await expect(page.getByLabel('Lệnh sản xuất',{exact:true})).toBeVisible();
+  const team=page.getByRole('combobox',{name:/^Tổ sản xuất/});
+  const firstTeam=team.locator('option:not([value=""])').first();
+  await expect(firstTeam).toBeAttached();
+  await team.selectOption(await firstTeam.getAttribute('value'));
+  await expect(page.getByRole('checkbox',{name:/^Chọn SX\d+/}).first()).toBeVisible();
+  await expect(page.getByRole('checkbox',{name:/^Chọn NV\d+/})).toHaveCount(0);
   await expect(page.getByText('Ủy quyền duyệt đơn khi vắng mặt')).toBeVisible();await page.screenshot({path:path.join(out,'fm1_ot_assignment.png'),fullPage:true});}
  // refused operations, called from the logged-in browser session (API must answer 403).
  const denied={admin:[['GET','/api/employees'],['GET','/api/payroll/runs'],['GET','/api/attendance']],ceo1:[['POST','/api/payroll/runs',{year:2026,month:11}],['GET','/api/accounts']],cfo1:[['POST','/api/contracts',{}]],

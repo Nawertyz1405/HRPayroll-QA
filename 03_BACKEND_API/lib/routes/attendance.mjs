@@ -1,5 +1,6 @@
+import { deputyAuthority } from '../approval.mjs';
 import { contractLastDate } from '../validation/contract.mjs';
-import { all, insert, update, lockAttendancePeriod, withTransaction, applyPeriodAdjustment, select, attendanceMonths, latestAttendanceDate, lockRow } from '../db.mjs';
+import { all, insert, update, lockAttendancePeriod, withTransaction, applyPeriodAdjustment, select, attendanceMonths, latestAttendanceDate, lockRow, selectReportRows } from '../db.mjs';
 import { isCalendarDate } from '../validation/date.mjs';
 import { ensurePeriods } from '../periods.mjs';
 import { requireRole, fail, today } from '../auth.mjs';
@@ -21,7 +22,10 @@ export default async function handle(ctx) {
    const periods=await all('periods');const ids=new Set(scope.map(e=>e.id));const scopeIds=[...ids];
    const scopedRange=(from,to)=>select('attendance',{employeeIds:scopeIds,...(from||to?{range:{field:'work_date',from:from||null,to:to||null}}:{})});
    const monthEnd=m=>new Date(Date.UTC(Number(m.slice(0,4)),Number(m.slice(5,7)),0)).toISOString().slice(0,10);
-   if(path==='/attendance/periods'&&method==='GET')return periods.sort((a,b)=>b.year-a.year||b.month-a.month);
+   if(path==='/attendance/periods'&&method==='GET'){
+     const scopedDepartments=[...new Set(scope.map(e=>e.department_id))];
+     return periods.sort((a,b)=>b.year-a.year||b.month-a.month).map(p=>({...p,scope_confirmed:scopedDepartments.length>0&&scopedDepartments.every(d=>(p.confirmed_departments||[]).some(c=>String(c)===String(d)))}));
+   }
    // idempotent period opening (also run daily by the scheduled function mo-ky-tu-dong.mjs).
    if(path==='/attendance/periods/open'&&method==='POST'){
      requireRole(user,'attendance.lock');const asOf=body.as_of??today();
@@ -47,39 +51,68 @@ export default async function handle(ctx) {
       missing_out:rows.filter(x=>x.status==='missing_out').length,leave:rows.filter(x=>x.status==='leave').length,off:rows.filter(x=>x.status==='off').length};
    }
    if(path==='/attendance'&&method==='GET'){
+     const started=performance.now();
      const kind=params.get('kind');
+     const departmentId=params.get('department_id');
      if(kind)requireRole(user,'contract.view');
      const contracts=kind?Map.groupBy(await all('contracts'),c=>c.employee_id):null;
      const matchesContract=a=>!kind||contracts.get(a.employee_id)?.some(c=>
        (c.status!=='terminated'||c.terminated_on)&&c.start_date<=a.work_date&&(!contractLastDate(c)||contractLastDate(c)>=a.work_date)
        &&(kind==='part_time'?c.work_type==='part_time':c.kind===kind||(kind==='fixed_term'&&c.kind==='short_term')));
      const day=params.get('day');
-     let scoped=selected?await scopedRange(selected.start,selected.end):month?await scopedRange(month+'-01',monthEnd(month)):day?await scopedRange(day,day):await scopedRange(params.get('start'),params.get('end'));
-     if(process.env.HRPAYROLL_ENVIRONMENT==='demo'&&scoped.length){
-       const dates=scoped.map(a=>a.work_date).sort(),from=dates[0].slice(0,7)+'-01',to=dates.at(-1);
-       const [history,policies,leaves]=await Promise.all([scopedRange(from,to),all('policies'),all('leave')]);
+     const scoped=selected?await scopedRange(selected.start,selected.end):month?await scopedRange(month+'-01',monthEnd(month)):day?await scopedRange(day,day):await scopedRange(params.get('start'),params.get('end'));
+     const rows=scoped.filter(a=>matchesContract(a)&&inSelection(a)&&(!departmentId||String(emap.get(a.employee_id)?.department_id)===departmentId)&&(!params.get('department')||match(emap.get(a.employee_id)?.department,params.get('department')))&&(!params.get('day')||a.work_date===params.get('day'))&&(!params.get('start')||a.work_date>=params.get('start'))&&(!params.get('end')||a.work_date<=params.get('end'))&&(!params.get('status')||a.status===params.get('status'))&&(!params.get('q')||match(`${emap.get(a.employee_id)?.code} ${emap.get(a.employee_id)?.full_name}`,params.get('q'))));
+     rows.sort((a,b)=>b.work_date.localeCompare(a.work_date)||a.employee_id-b.employee_id);
+     const paged=page(rows,params);
+     const readMs=Math.round(performance.now()-started);
+     let visible=paged.items;
+     const demoRows=process.env.HRPAYROLL_ENVIRONMENT==='demo' ? visible.filter(a=>{
+       const e=emap.get(a.employee_id);
+       return e?.block==='office'&&e.work_type!=='part_time'&&a.shift==='HC'&&a.check_in&&a.check_out&&a.status!=='leave'&&!a.rest_day_type;
+     }) : [];
+     if(demoRows.length){
+       const from=demoRows.at(-1).work_date.slice(0,7)+'-01';
+       const latestScoped=scoped.reduce((last,a)=>a.work_date>last?a.work_date:last,'');
+       const visibleMonthEnd=monthEnd(demoRows[0].work_date.slice(0,7));
+       const to=latestScoped<visibleMonthEnd?latestScoped:visibleMonthEnd;
+       const ids=new Set(demoRows.map(a=>a.employee_id));
+       const explanationIds=[...new Set(demoRows.filter(a=>Number(a.late_minutes)>90).map(a=>a.employee_id))];
+       const historyStart=selected?.start??(month?month+'-01':day||params.get('start'));
+       // Calendar-month and unbounded reads already contain the necessary history.
+       // A period or custom date range can start after the first of the month.
+       const historyRequest=historyStart&&historyStart>from
+         ? select('attendance',{employeeIds:[...ids],range:{field:'work_date',from,to}})
+         : scoped.filter(a=>ids.has(a.employee_id)&&a.work_date>=from&&a.work_date<=to);
+       const [history,[policies,leaves]]=await Promise.all([
+         historyRequest,
+         selectReportRows([
+           ['policies',{equals:{kind:'config'}}],
+           ['leave',{employeeIds:explanationIds,status:'approved',equals:{kind:'explanation'},overlap:{start:'start_date',end:'end_date',from,to},columns:['employee_id','kind','status','start_date','end_date']}],
+         ]),
+       ]);
+       const explanations=Map.groupBy(leaves.filter(l=>l.kind==='explanation'&&l.status==='approved'),l=>l.employee_id);
        const calculated=new Map();
        for(const [id,own] of Map.groupBy(history,a=>a.employee_id)){
-         const e=emap.get(id);if(!e)continue;
-         const marked=own.map(a=>({...a,demo_explanation_approved:leaves.some(l=>l.employee_id===id&&l.kind==='explanation'&&l.status==='approved'&&l.start_date<=a.work_date&&l.end_date>=a.work_date)}));
-         for(const [month,monthRows] of Map.groupBy(marked,a=>a.work_date.slice(0,7))){
+         const e=emap.get(id);
+         const marked=own.map(a=>({...a,demo_explanation_approved:explanations.get(id)?.some(l=>l.start_date<=a.work_date&&l.end_date>=a.work_date)??false}));
+         for(const monthRows of Map.groupBy(marked,a=>a.work_date.slice(0,7)).values()){
            const config=selectEffectivePolicy(policies,'config',monthRows.map(a=>a.work_date).sort().at(-1));
            for(const a of demoLateRows(monthRows,e,config).rows)calculated.set(`${id}:${a.work_date}`,a);
          }
        }
-       scoped=scoped.map(a=>calculated.get(`${a.employee_id}:${a.work_date}`)??a);
+       visible=visible.map(a=>calculated.get(`${a.employee_id}:${a.work_date}`)??a);
      }
-     const rows=scoped.filter(a=>matchesContract(a)&&inSelection(a)&&(!params.get('department')||match(emap.get(a.employee_id)?.department,params.get('department')))&&(!params.get('day')||a.work_date===params.get('day'))&&(!params.get('start')||a.work_date>=params.get('start'))&&(!params.get('end')||a.work_date<=params.get('end'))&&(!params.get('status')||a.status===params.get('status'))&&(!params.get('q')||match(`${emap.get(a.employee_id)?.code} ${emap.get(a.employee_id)?.full_name}`,params.get('q'))));
-     rows.sort((a,b)=>b.work_date.localeCompare(a.work_date)||a.employee_id-b.employee_id);
-     return page(rows.map(a=>({id:a.id,work_date:a.work_date,code:emap.get(a.employee_id)?.code,name:emap.get(a.employee_id)?.full_name,department:emap.get(a.employee_id)?.department,
-       shift:a.shift,check_in:a.check_in,check_out:a.check_out,worked_hours:a.worked_hours??0,early_minutes:a.early_minutes??0,night_minutes:a.night_minutes??0,late_minutes:a.late_minutes??0,late_level:a.late_level??0,
-       late_penalty:a.late_penalty??0,work_day:a.work_day??0,deduction_day:a.deduction_day??0,status:a.status,rest_day_type:a.rest_day_type??null,locked:a.locked})),params);
+     if(process.env.NETLIFY||process.env.HRPAYROLL_API_TIMING==='1')console.info('attendance.list',JSON.stringify({read_ms:readMs,total_ms:Math.round(performance.now()-started),matched:rows.length,returned:visible.length}));
+     return {total:paged.total,items:visible.map(a=>({id:a.id,work_date:a.work_date,code:emap.get(a.employee_id)?.code,name:emap.get(a.employee_id)?.full_name,department:emap.get(a.employee_id)?.department,
+       shift:a.shift,elapsed_seconds:a.elapsed_seconds??null,check_in:a.check_in_at?new Date(a.check_in_at).toLocaleTimeString("en-GB",{timeZone:"Asia/Ho_Chi_Minh",hour12:false}):a.check_in,check_out:a.check_out_at?new Date(a.check_out_at).toLocaleTimeString("en-GB",{timeZone:"Asia/Ho_Chi_Minh",hour12:false}):a.check_out,worked_hours:a.worked_hours??0,early_minutes:a.early_minutes??0,night_minutes:a.night_minutes??0,late_minutes:a.late_minutes??0,late_level:a.late_level??0,
+       late_penalty:a.late_penalty??0,work_day:a.work_day??0,deduction_day:a.deduction_day??0,status:a.status,rest_day_type:a.rest_day_type??null,locked:a.locked}))};
    }
    // Shared punch engine for web demo, GPS/Wi-Fi (simulated) and device events (simulated). Same lock, shift and OT rules.
    const recordPunch=async(e,kind,source,evidence={})=>{
      if(!['in','out'].includes(kind))fail(422,'Loại chấm công không hợp lệ');
      if(!e||e.status!=='active')fail(403,'Nhân viên không hoạt động');
-     const time=new Date().toLocaleTimeString('en-GB',{timeZone:'Asia/Ho_Chi_Minh',hour:'2-digit',minute:'2-digit'}),date=today();
+     const instant=new Date(),stamp=instant.toISOString();
+     const time=instant.toLocaleTimeString('en-GB',{timeZone:'Asia/Ho_Chi_Minh',hour:'2-digit',minute:'2-digit'}),date=today();
      return withTransaction(async()=>{
      await lockRow('employees',e.id);
      const atts=await select('attendance',{employeeIds:[e.id],range:{field:'work_date',from:addDays(date.slice(0,8)+'01',-1),to:date}});
@@ -93,6 +126,7 @@ export default async function handle(ctx) {
      if(kind==='in'&&current?.check_in)fail(409,'Đã chấm công vào cho ngày này');
      if(kind==='out'&&!old?.check_in)fail(409,'Bạn cần chấm công vào trước');
      if(kind==='out'&&old?.check_out)fail(409,'Đã chấm công ra');
+     if(kind==='out'&&old.check_in_at&&instant.getTime()<Date.parse(old.check_in_at))fail(409,'Giờ hệ thống nhỏ hơn giờ vào');
      const config=selectEffectivePolicy(await all('policies'),'config',workDate)||{};
      let restDayType=old?.rest_day_type??null,restPlanId=old?.rest_plan_id??null;
      let shift;
@@ -108,18 +142,17 @@ export default async function handle(ctx) {
        if((contract?.work_type??e.work_type)==='part_time'&&!contract?.work_days&&!assigned)fail(409,'Chưa có lịch làm việc part-time đã xác nhận');
        const weeklyRest=isWeeklyRestDay({date,employee:e,contract,config,assignedShift:assigned?.code});
        shift=assigned??(isOffice||contract?.work_days?shifts.find(s=>s.code==='HC'&&s.is_active!==false):null);
-       if(weeklyRest){
-         const [holidays,plans]=await Promise.all([all('holidays'),select('ot_assignments',daily)]);
-         const holiday=holidays.some(h=>h.day===date&&PAID_HOLIDAY_KINDS.has(h.kind??'national')&&
+       const [holidays,plans,leaves]=await Promise.all([all('holidays'),select('ot_assignments',daily),select('leave',{employeeIds:[e.id]})]);
+       if(leaves.some(l=>l.status==='approved'&&l.kind!=='explanation'&&l.start_date<=date&&l.end_date>=date))fail(409,'Đang nghỉ phép đã duyệt');
+       const holiday=holidays.some(h=>h.day===date&&PAID_HOLIDAY_KINDS.has(h.kind??'national')&&
            (!h.applies_to||h.applies_to==='all'||h.applies_to===e.block));
+         if(weeklyRest||holiday){
          restDayType=holiday?'holiday':'weekly_off';
          const plan=plans.find(p=>p.status==='planned'&&p.start_time&&p.end_time);
          restPlanId=plan?.id??null;
-         if(!isOffice){
            if(!plan)fail(409,'Cần phân công tăng ca có giờ bắt đầu và kết thúc để chấm công ngày nghỉ');
            shift={code:'OT',start:plan.start_time.slice(0,5),end:plan.end_time.slice(0,5),block:e.block,
-             crosses_midnight:plan.end_time<plan.start_time};
-         }
+             crosses_midnight:plan.end_time<plan.start_time,break_minutes:0};
        }
      }
      if(!shift||shift.code==='OFF')fail(409,'Chưa có lịch ca hợp lệ');
@@ -127,7 +160,7 @@ export default async function handle(ctx) {
        const late=restDayType?0:Math.max(0,minutes(time)-minutes(shift.start));
        const used=atts.filter(a=>a.employee_id===e.id&&a.work_date.startsWith(date.slice(0,7))&&a.work_date<date&&a.late_minutes>0&&a.late_minutes<=5&&a.late_level===0).length;
        const level=lateLevel(late,used,config.grace_per_month??3);
-       await insert('attendance',{employee_id:e.id,work_date:date,shift:shift.code,check_in:time,check_out:null,
+       await insert('attendance',{employee_id:e.id,work_date:date,shift:shift.code,check_in:time,check_out:null,check_in_at:stamp,
          worked_hours:0,late_minutes:late,late_level:level,early_minutes:0,work_day:0,deduction_day:0,status:'missing_out',locked:false,source,...evidence,
          ...(restDayType?{rest_day_type:restDayType,rest_shift:{...shift},rest_plan_id:restPlanId}:{})});
      }else{
@@ -139,14 +172,14 @@ export default async function handle(ctx) {
          ? [[restStart,Math.min(actualEnd,breakStart)],[Math.max(restStart,breakEnd),actualEnd]].filter(([a,b])=>a<b)
          : [];
        const restMinutes=workedSegments.reduce((sum,[a,b])=>sum+b-a,0);
-       await update('attendance',old.id,{check_out:time,...measured,
+       await update('attendance',old.id,{check_out:time,check_out_at:stamp,elapsed_seconds:old.check_in_at?Math.max(0,Math.floor((instant-Date.parse(old.check_in_at))/1000)):null,...measured,
          ...(restDayType?{worked_hours:Math.round(restMinutes/60*100)/100,regular_minutes:0,night_minutes:0,work_day:0,early_minutes:0,late_minutes:0,status:'present'}:{}),
          ...(evidence.device_event_id?{device_event_out:evidence.device_event_id}:{}),...(source!==old.source?{checkout_source:source}:{})});
        const isOffice=e.block==='office',otStart=isOffice?Math.max(shiftEnd,1080):shiftEnd;
        const orders=isOffice||restDayType?[]:await all('production_orders');
        const order=orders.find(o=>o.department_id===e.department_id&&o.work_date===workDate&&o.status==='active');
        const excess=isOffice?Math.floor(Math.max(0,actualEnd-otStart)/30)*30:Math.max(0,actualEnd-otStart);
-       if(restDayType&&restMinutes>0){
+       if(!isOffice&&restDayType&&restMinutes>0){
          const existing=(await select('overtime',{employeeIds:[e.id],range:{field:'work_date',from:workDate,to:date}}))
            .filter(row=>row.status!=='rejected');
          const perDate=new Map();
@@ -167,7 +200,7 @@ export default async function handle(ctx) {
            await insert('overtime',{employee_id:e.id,work_date:day,...data,day_type:restDayType,
              status:'pending',shift_work_date:workDate,assignment_id:restPlanId,production_order_id:order?.id??null});
          }
-       }else if(!restDayType&&((isOffice&&excess>=30)||(!isOffice&&excess>=45&&order))){
+       }else if(!isOffice&&!restDayType&&excess>=45&&order){
          const near={employeeIds:[e.id],range:{field:'work_date',from:workDate,to:addDays(workDate,2)}};
          const planWindow={...near,range:{...near.range,from:addDays(workDate,-1)}};
          const [entries, holidays, assignments, plans]=await Promise.all([
@@ -199,7 +232,7 @@ export default async function handle(ctx) {
          }
        }
      }
-     await makeAudit(user,`attendance.punch.${kind}`,e.code,null,{source,work_date:workDate,time,...evidence});return {duplicate:false,time:new Date().toISOString(),work_date:workDate,source,simulated:!!evidence.simulated};
+     await makeAudit(user,`attendance.punch.${kind}`,e.code,null,{source,work_date:workDate,time,...evidence});return {duplicate:false,time:stamp,work_date:workDate,source,simulated:!!evidence.simulated};
      });
    };
    if(path==='/attendance/channels'&&method==='GET'){
@@ -221,6 +254,7 @@ export default async function handle(ctx) {
    if(periodMatch&&method==='POST'){
      // authorise first, then reveal period state (no 409 information leak to unauthorised roles).
      requireRole(user,periodMatch[2]==='confirm'?'attendance.confirm':'attendance.lock');
+     if(periodMatch[2]==='confirm'&&!deputyAuthority(user,await all('users'),emps,today()))fail(403,'Phó phòng chưa có ủy quyền hợp lệ');
      const p=periods.find(p=>is(p.id,periodMatch[1]));if(!p||p.status!=='open')fail(409,'Kỳ công không mở');
      if(p.end>today())fail(409,`Kỳ công chưa kết thúc, đến ${p.end}`);
      const leaves=await all('leave'),ot=await all('overtime');
@@ -341,6 +375,7 @@ export default async function handle(ctx) {
      if(!device.methods.includes(body.method))fail(422,'Phương thức phải là face hoặc fingerprint');
      const eventId=str(body.event_id);if(!/^[A-Za-z0-9._:-]{4,64}$/.test(eventId))fail(422,'Thiếu mã sự kiện thiết bị (event_id) hợp lệ');
      const e=emps.find(x=>x.code===str(body.employee_code));if(!e)fail(404,'Không tìm thấy nhân viên');
+     if((await all('users')).some(account=>is(account.employee_id,e.id)&&account.role==='director'))fail(403,'Giám đốc không tham gia chấm công');
      const replay=(await select('attendance',{employeeIds:[e.id],extraAny:[['device_event_id',eventId],['device_event_out',eventId]]}))[0];
      if(replay)return {duplicate:true,mode:'simulated',simulated:true,event_id:eventId,work_date:replay.work_date};
      const result=await recordPunch(e,body.kind,`device-sim:${body.method}`,{device_id:device.id,device_event_id:eventId,simulated:true});

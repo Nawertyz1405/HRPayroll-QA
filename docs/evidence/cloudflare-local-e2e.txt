@@ -1,0 +1,10 @@
+PASS CF01 health through Worker + Hyperdrive (local) reports schema ready 006-production-team
+PASS CF02 bootstrap demo data refused without setup key 
+PASS CF03 bootstrap demo data with setup key (writes in one transaction on PostgreSQL) 
+PASS CF04 all 15 demo accounts log in (scrypt in workerd node:crypto) 15/15
+PASS CF05 wrong password 401, no token 401 
+PASS CF06 RBAC: worker cannot list employees, HR can total=200
+PASS CF07 concurrent identical check-ins → exactly one record (row lock / unique index through Worker) 409,409,200,409,409
+PASS CF08 audit log is append-only at database level 
+PASS CF09 SPA: deep link returns index.html; security headers present 
+PASS CF10 unknown API path → JSON 404 (not the SPA) 

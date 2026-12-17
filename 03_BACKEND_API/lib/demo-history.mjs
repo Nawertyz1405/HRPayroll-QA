@@ -46,7 +46,7 @@ function demoContracts(employees) {
       work_type:'part_time',work_days:[1,2,3,4,5],daily_schedule_hours:4,pay_unit:'hour',salary:35000,insurance_salary:3500000}];
     if (i===198) return [{...base,kind:'fixed_term',start_date:'2026-06-01',end_date:'2027-05-31',
       work_type:'part_time',work_days:[1,2,3,4,5],daily_schedule_hours:4,pay_unit:'hour',salary:30000,insurance_salary:1800000}];
-    if (i===199) return [{...base,kind:'indefinite',end_date:null,status:'terminated',terminated_on:'2026-08-12'}];
+    if (i===199) return [{...base,kind:'indefinite',end_date:null,status:'terminated',terminated_on:'2026-08-12',termination_reason:'Hai bên thỏa thuận chấm dứt hợp đồng (demo)'}];
     if (i===40) return [{...base,kind:'fixed_term',end_date:'2026-08-12'},
       {...base,contract_no:base.contract_no+'-LD',kind:'indefinite',start_date:'2026-08-13',salary:base.salary+3000000}];
     // Contract allowances (monthly): lunch (not insurable) for every 5th office employee, responsibility (insurable) for team leads.
@@ -151,7 +151,7 @@ export function generatePeriod({period, lastDay, employees, contractsByEmployee,
           if(leaveKind==='annual') annual.push({employee_id:employee.id,year:date.getUTCFullYear()});
           leaveRequests.push({code:'DEMO-PHEP-'+employee.code+'-'+work_date,employee_id:employee.id,
             kind:leaveKind,start_date:work_date,end_date:work_date,days:1,status:'approved',approver_id:manager.id,
-            reason:'Nghỉ '+leaveKind+' (demo)'});
+            reason:demoLeaveReason('DEMO-PHEP-'+employee.code+'-'+work_date,leaveKind)});
         }
         const paid=leaveKind==='holiday'||leaveKind==='annual';
         attendance.push({...base,work_day:paid?1:0,status:'leave',leave_kind:leaveKind,worked_hours:0,unpaid:leaveKind==='unpaid',
@@ -186,7 +186,7 @@ export function generatePeriod({period, lastDay, employees, contractsByEmployee,
       if (!closed&&works&&(!calendarModel||!leave)&&date.getUTCDate()===19&&i<10) {
         leaveRequests.push({code:'DEMO-YC-'+employee.code+'-'+work_date,employee_id:employee.id,
           kind:'unpaid',start_date:work_date,end_date:work_date,days:1,status:i%2?'pending':'rejected',
-          reason:'Đơn nghỉ không lương (demo)'});
+          reason:demoLeaveReason('DEMO-YC-'+employee.code+'-'+work_date,'unpaid')});
       }
     }
   }
@@ -200,7 +200,7 @@ export async function seedDemoHistory({employees, accounts, departments, shifts,
   assertDemoEnvironment();
   if (!isCalendarDate(asOf) || asOf < PROJECT_START || asOf > today()) throw Error('Ngày demo không hợp lệ (dữ liệu dự án bắt đầu từ '+PROJECT_START+')');
   const lastDay = addDays(asOf, -1); // no data for today or the future
-  const closed = period => period.end < asOf;
+  const closed = period => period.end < asOf && period.end < "2026-11-26";
   const sampleContracts=resume?[]:demoContracts(employees);
   for(const contract of sampleContracts)validateContract(contract);
   const contracts = resume ? await all('contracts') : await bulk('contracts', sampleContracts);
@@ -317,4 +317,11 @@ export async function seedDemoHistory({employees, accounts, departments, shifts,
     await publishRun(run,rows);
   }
   return {payslips,attendance:attendanceCount,annualUsed,skipped,repaired,lockedGaps,needsReview,periods_opened:opened.created.length,last_data_day:lastDay};
+}
+
+function demoLeaveReason(code, kind) {
+  const annual = ["Giải quyết công việc gia đình", "Đưa con đi khám bệnh", "Về quê thăm gia đình", "Tham dự đám cưới người thân", "Khám sức khỏe định kỳ", "Du lịch cùng gia đình"];
+  const unpaid = ["Chăm sóc người thân bị ốm", "Giải quyết việc cá nhân đột xuất", "Gia đình có việc cần giải quyết", "Đưa người thân đi điều trị", "Giải quyết thủ tục hành chính", "Chăm sóc con nhỏ"];
+  const choices = kind === "annual" ? annual : unpaid;
+  return choices[Array.from(code).reduce((sum, ch, i) => sum + ch.codePointAt(0) * (i + 1), 0) % choices.length];
 }

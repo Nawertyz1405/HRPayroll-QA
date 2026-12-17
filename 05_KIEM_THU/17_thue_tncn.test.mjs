@@ -65,7 +65,7 @@ test('#10 residency determination and resident vs non-resident tax', () => {
   assert.deepEqual(determineResidency({ days_present: 90, permanent_residence: true }).status, 'resident');
   assert.deepEqual(determineResidency({ days_present: 90, lease_days: 200 }).status, 'resident');
   assert.deepEqual(determineResidency({}).status, 'unknown');
-  const base = { period: { year: 2026, month: 10, start: '2026-09-26', end: '2026-10-25' }, config: { standard_days: 22 }, taxPolicy: { ...taxPolicy, nonresident_rate: 20 }, insurancePolicy: { emp_bhxh: 0, emp_bhyt: 0, emp_bhtn: 0 },
+  const base = { period: { year: 2026, month: 10, start: '2026-09-26', end: '2026-10-25' }, config: { standard_days: 22, attendance_bonus_amount: 0 }, taxPolicy: { ...taxPolicy, nonresident_rate: 20 }, insurancePolicy: { emp_bhxh: 0, emp_bhyt: 0, emp_bhtn: 0 },
     attendance: Array.from({ length: 22 }, () => ({ work_day: 1 })) };
   const resident = calculateEmployeePayroll({ ...base, employee: { id: 1, base_salary: 50000000, dependents: 1 } });
   assert.equal(resident.tax, prog(50000000 - 15500000 - 6200000));

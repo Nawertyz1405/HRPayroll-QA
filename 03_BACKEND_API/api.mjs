@@ -1,3 +1,5 @@
+import { syncEffectiveContracts } from './lib/contract-sync.mjs';
+import { today } from './lib/auth.mjs';
 // HRPayroll: HTTP entrypoint, authentication and dispatch only.
 import { authenticate, fail } from './lib/auth.mjs';
 import { getContext } from './lib/http-helpers.mjs';
@@ -17,9 +19,20 @@ import shifts from './lib/routes/shifts.mjs';
 import contracts from './lib/routes/contracts.mjs';
 import policies from './lib/routes/policies.mjs';
 import payroll from './lib/routes/payroll.mjs';
-const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'}});
+const json=(value,status=200)=>new Response(status===204?null:JSON.stringify(value),{
+ status,
+ headers:{
+  'content-type':'application/json; charset=utf-8',
+  'x-content-type-options':'nosniff',
+  'cache-control':'no-store',
+  'access-control-allow-origin':process.env.HRPAYROLL_ALLOWED_ORIGIN||'*',
+  'access-control-allow-headers':'Authorization, Content-Type, X-Setup-Key, X-Payslip-PIN',
+  'access-control-allow-methods':'GET, POST, PUT, PATCH, OPTIONS',
+ },
+});
 async function handle(req){
  const url=new URL(req.url), path=url.pathname.replace(/^\/(?:api|\.netlify\/functions\/api)/,'').replace(/\/$/,'')||'/';
+ if(req.method.toUpperCase()==='OPTIONS')return json(null,204);
  const method=req.method.toUpperCase(), params=url.searchParams;
  let body={};if(!['GET','HEAD'].includes(method)){
    const raw=await req.text();if(raw.length>750000)fail(413,'Yêu cầu quá lớn');
@@ -31,6 +44,7 @@ async function handle(req){
  }
  if(path==='/auth/login') { const result=await login({req,path,method,params,body}); if(result!==undefined)return result; }
  const user=await authenticate(req),role=user.role;
+ await syncEffectiveContracts(today());
  const ctx={req,path,method,params,body,user,role};
  for(const handler of [profile,payslip,personal_reports]) { const result=await handler(ctx); if(result!==undefined)return result; }
  const prefix=(p)=>path===p||path.startsWith(p+'/');

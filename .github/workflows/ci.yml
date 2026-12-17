@@ -1,0 +1,24 @@
+name: HRPayroll CI
+on: { push: { branches: [main] }, pull_request: {} }
+permissions: { contents: read }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm ci --no-audit --no-fund
+      - run: npm ci --prefix 04_FRONTEND_WEB --no-audit --no-fund
+      - run: npm run build
+      - run: npm run test:offline
+      - run: npm run test:business
+      - run: npm run test:security
+      - run: node --test 05_KIEM_THU/48*.test.mjs 05_KIEM_THU/49*.test.mjs 05_KIEM_THU/50*.test.mjs 05_KIEM_THU/51*.test.mjs 05_KIEM_THU/52*.test.mjs 05_KIEM_THU/53*.test.mjs
+      - run: npm ci --prefix 05_KIEM_THU/browser
+      - run: node 05_KIEM_THU/07_csdl_postgresql_that.test.mjs   # real PostgreSQL 17 (embedded)
+        env:
+          HRP_QA_BROWSER: "1"
+          HRP_CHROME_PATH: /usr/bin/google-chrome
+      - run: node cloudflare/run-local-e2e.mjs                    # Worker (workerd) + Hyperdrive local + PostgreSQL

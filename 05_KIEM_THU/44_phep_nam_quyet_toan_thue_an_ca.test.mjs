@@ -1,5 +1,5 @@
-// Annual leave pro rata (Điều 113-114 BLLĐ 2019, Điều 66 NĐ 145/2020), leave balance recalculation, sole director's
-// leave, meal allowance PIT exemption (điểm g khoản 2 Điều 8 NĐ 253/2026), termination settlement estimate.
+// Annual leave pro rata (Điều 113-114 BLLĐ 2019, Điều 66 NĐ 145/2020), leave balance recalculation,
+// director restrictions, meal allowance PIT exemption and termination settlement estimate.
 // Every expected value below is worked out by hand in the comment next to it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -58,7 +58,7 @@ test('meal allowance: up to 1.2 million per month is not taxable from 01/07/2026
   const days = []; for (let t = Date.parse('2026-07-27T00:00:00Z'); t <= Date.parse('2026-08-25T00:00:00Z'); t += 86400000) { const w = new Date(t).getUTCDay(); if (w >= 1 && w <= 5) days.push(new Date(t).toISOString().slice(0, 10)); }
   const attendance = days.map(d => ({ employee_id: 1, work_date: d, work_day: 1, regular_minutes: 480, standard_minutes: 480, status: 'present', check_in: '08:00', check_out: '17:00' }));
   const tax = { effective_from: '2026-07-01', personal_deduction: 15500000, dependent_deduction: 6200000, brackets: [[10000000, 5], [30000000, 10], [60000000, 20], [100000000, 30], [null, 35]], meal_exempt_cap: 1200000, is_verified: true };
-  const run = allowances => calculateEmployeePayroll({ employee: { id: 1, code: 'X', status: 'active', hired_on: '2020-01-01', block: 'office' }, period, config: {}, standardDays: days.length,
+  const run = allowances => calculateEmployeePayroll({ employee: { id: 1, code: 'X', status: 'active', hired_on: '2020-01-01', block: 'office' }, period, config: { attendance_bonus_amount: 0 }, standardDays: days.length,
     taxPolicy: tax, insurancePolicy: { emp_bhxh: 8, emp_bhyt: 1.5, emp_bhtn: 1, reference_salary: 2530000, salary_cap: 50600000, is_verified: true },
     contracts: [{ id: 9, employee_id: 1, kind: 'indefinite', start_date: '2020-01-01', status: 'active', pay_unit: 'month', salary: 30000000, minimum_wage_region: 1, allowances }], attendance, overtime: [] });
   const none = run([]), meal = run([{ name: 'Phụ cấp ăn trưa', amount: 730000, meal: true }]), big = run([{ name: 'Tiền ăn giữa ca', amount: 1500000 }]), other = run([{ name: 'Phụ cấp trách nhiệm', amount: 730000 }]);
@@ -76,7 +76,7 @@ test('meal allowance: up to 1.2 million per month is not taxable from 01/07/2026
   assert.equal(old.snapshot.tax_exemption.meal.exempt, 0, 'a policy version before 01/07/2026 has no meal cap');
 });
 
-test('API: leave balance recalculation, settlement access, sole director leave recorded and HR notified', async () => {
+test('API: leave balance recalculation, settlement access and director self-service restrictions', async () => {
   {
     const hr = await h.login('hr1'), acc = await h.login('acc1'), ceo = await h.login('ceo1'), nv = await h.login('nv010');
     const emp = (await h.db.all('employees')).find(e => e.code === 'NV050');
@@ -91,6 +91,9 @@ test('API: leave balance recalculation, settlement access, sole director leave r
     assert.equal((await h.call('/leave-balance/recalculate', { method: 'POST', token: acc, body: { year } })).status, 403);
     assert.equal((await h.call('/leave-balance/recalculate', { method: 'POST', token: hr, body: { year: 'x' } })).status, 422);
     assert.equal((await h.call('/leave-balance/init', { method: 'POST', token: hr, body: { year: year + 1, total_days: 99 } })).status, 422);
+    // December bootstrap may already have opened next year using the old hire date.
+    const preopened = (await h.db.all('leave_balance')).find(x=>x.employee_id===emp.id && Number(x.year)===year+1);
+    if(preopened) await h.db.remove('leave_balance',preopened.id);
     const init = await h.call('/leave-balance/init', { method: 'POST', token: hr, body: { year: year + 1 } });
     assert.equal(init.status, 200);
     assert.equal(Number((await h.db.all('leave_balance')).find(x => x.employee_id === emp.id && Number(x.year) === year + 1).total), 12); // 2027: full year, seniority under 5 years
@@ -101,20 +104,30 @@ test('API: leave balance recalculation, settlement access, sole director leave r
     assert.equal(s.status, 200); assert.equal(s.data.annual_leave.total, 6);
     assert.equal((await h.call(`/employees/${emp.id}/settlement?date=x`, { token: hr })).status, 422);
     assert.equal((await h.call(`/employees/${emp.id}/settlement?reason=x`, { token: hr })).status, 422);
-    // sole director: deactivate the other Board member
+    // A vacancy on the Board does not change the director's self-service permissions.
     const cfo = (await h.db.all('users')).find(u => u.username === 'cfo1');
     await h.db.update('users', cfo.id, { is_active: false });
     let d = new Date(Date.now() + 40 * 86400000); while (d.getUTCDay() !== 2) d = new Date(d.getTime() + 86400000);
     const day = d.toISOString().slice(0, 10);
     const created = await h.call('/leave', { method: 'POST', token: ceo, body: { kind: 'unpaid', start_date: day, end_date: day, reason: 'Việc gia đình' } });
-    assert.equal(created.status, 200, JSON.stringify(created.data));
-    assert.deepEqual([created.data.status, created.data.decision_via], ['approved', 'recorded_no_superior']);
-    const saved = (await h.db.all('leave')).find(l => l.id === created.data.id);
-    assert.equal(saved.approver_id, null, 'not self-approved');
+    assert.equal(created.status, 403, JSON.stringify(created.data));
+    assert.equal((await h.call('/attendance/punch', { method: 'POST', token: ceo, body: { kind: 'in' } })).status, 403);
+    assert.equal((await h.call('/overtime', { method: 'POST', token: ceo, body: { work_date: day, minutes: 60 } })).status, 404);
     const ceoEmp = (await h.db.all('users')).find(u => u.username === 'ceo1').employee_id;
-    assert.equal((await h.db.all('attendance')).find(a => a.employee_id === ceoEmp && a.work_date === day)?.status, 'leave');
-    assert.ok((await h.db.all('audit')).some(a => a.action === 'leave.recorded_no_superior' && a.target === created.data.code));
-    assert.ok((await h.db.all('notifications')).some(n => n.kind === 'leave_recorded'));
+    const ceoProfile = (await h.db.all('employees')).find(e => e.id === ceoEmp);
+    const deviceMode = process.env.HRPAYROLL_DEVICE_MODE;
+    process.env.HRPAYROLL_DEVICE_MODE = 'simulated';
+    try {
+      const device = await h.call('/attendance/device-events', { method: 'POST', token: hr, body: {
+        employee_code: ceoProfile.code, kind: 'in', method: 'face', event_id: 'DIRECTOR-QA-01',
+      } });
+      assert.equal(device.status, 403);
+    } finally {
+      if (deviceMode === undefined) delete process.env.HRPAYROLL_DEVICE_MODE;
+      else process.env.HRPAYROLL_DEVICE_MODE = deviceMode;
+    }
+    assert.equal((await h.db.all('leave')).some(l => l.employee_id === ceoEmp && l.start_date === day), false);
+    assert.equal((await h.db.all('attendance')).some(a => a.employee_id === ceoEmp && a.work_date === day), false);
     // a department head's request now has no approver: pending and flagged
     const head = await h.login('head1');
     const hl = await h.call('/leave', { method: 'POST', token: head, body: { kind: 'unpaid', start_date: day, end_date: day, reason: 'Khám bệnh' } });

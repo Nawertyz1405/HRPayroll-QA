@@ -43,7 +43,7 @@ export async function bootstrapDemo({history=true, asOf}={}){
   const roles=[
     ['admin','Quản trị hệ thống','admin',null], ['ceo1','Giám đốc','director','NV001'],
     ['cfo1','Giám đốc tài chính','director','NV002'],['hr1','Chuyên viên nhân sự','hr','NV003'],
-    ['acc1','Kế toán tiền lương','accountant','NV004'],['head1','Trưởng phòng','dept_head','NV005'],
+    ['acc1','Kế toán tiền lương','accountant','NV004'],['head1','Trưởng phòng Hành chính','dept_head','NV005'],
     ['fm1','Quản đốc phân xưởng','foreman','SX001'],['nv010','Nhân viên văn phòng','office_staff','NV010'],
     ['sx010','Công nhân sản xuất','worker','SX010'],
     ['hr2','Nhân sự 2','hr','NV006'],['acc2','Kế toán 2','accountant','NV007'],
@@ -52,6 +52,10 @@ export async function bootstrapDemo({history=true, asOf}={}){
   const hashed=hashPassword('Demo@12345678');
   const accounts=await bulk('users',roles.map(([username,full_name,role,code])=>({username,full_name,role,
      employee_id:byCode[code]?.id??null,password_hash:hashed,is_active:true,is_locked:false,avatar_url:null,failed_attempts:0,last_login:null})));
+  // Demo: Trưởng phòng Hành chính (head1) ủy quyền thường trực cho Phó phòng (head2) trong thời gian demo,
+  // để Phó phòng xác nhận công/phân công tăng ca hợp lệ (quy tắc: Phó phòng chỉ hành động khi có ủy quyền còn hiệu lực).
+  {const h1=accounts.find(u=>u.username==='head1'),h2=accounts.find(u=>u.username==='head2');
+   if(h1&&h2)await update('users',h1.id,{approval_delegations:[{id:'UQ-DEMO-HEAD2',to_user_id:h2.id,start_date:PROJECT_START,end_date:'2027-12-31',reason:'DEMO: ủy quyền thường trực cho Phó phòng Hành chính',created_at:new Date(PROJECT_START+'T00:00:00Z').toISOString()}]});}
   const policies=await bulk('policies',[
     {kind:'config',version:1,effective_from:PROJECT_START,standard_days_mode:'calendar',...(history?{demo_attendance_model:'calendar-schedule'}:{}),demo_late_policy:true,office_work_days:[1,2,3,4,5,6],ot_mult_weekday:1.5,ot_mult_weekly_off:2,ot_mult_holiday:3,night_allowance_rate:30,grace_per_month:3,ot_limit_month_hours:40,ot_limit_year_hours:200,note:'MẪU DEMO, KHÔNG DÙNG CHI TRẢ LƯƠNG THỰC TẾ. Công chuẩn theo lịch làm việc; phạt đi muộn chỉ mô phỏng SRS; không áp dụng chi trả thật (Điều 127 BLLĐ).'},
     // Chỉ nạp các phiên bản còn hiệu lực từ ngày bắt đầu dự án (01/07/2026); bản trước đó giữ trong policies-2026.mjs để tham chiếu.

@@ -1,3 +1,4 @@
+import { syncEffectiveContracts } from './lib/contract-sync.mjs';
 // Netlify Scheduled Function - opens the next timesheet period, fixed-date holidays and the new
 // year's leave quota every day (idempotent). It never generates attendance or payroll data.
 import { ensurePeriods } from './lib/periods.mjs';
@@ -33,8 +34,9 @@ export default async function handler() {
   try {
     const result = await ensurePeriods(today());
     if (result.created.length || result.holidays_added || result.leave_balances_opened) await audit(null, 'period.open.scheduled', today(), null, result);
+    const contracts_synced=await syncEffectiveContracts(today());
     const employment=await applyDueEmploymentChanges(today());
-    return new Response(JSON.stringify({ ok: employment.failed===0, ...result, employment }), { headers: { 'content-type': 'application/json' } });
+    return new Response(JSON.stringify({ ok: employment.failed===0, ...result, employment, contracts_synced }), { headers: { 'content-type': 'application/json' } });
   } catch (err) {
     console.error('HRPayroll scheduled period open failed', err?.stack || err);
     return new Response(JSON.stringify({ ok: false }), { status: 500, headers: { 'content-type': 'application/json' } });

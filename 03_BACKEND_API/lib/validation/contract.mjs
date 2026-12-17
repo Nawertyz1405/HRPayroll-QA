@@ -14,14 +14,14 @@ export function contractLastDate(contract) {
 }
 
 export function hasContractMonths(contract, months) {
-  if (!contract || contract.kind === 'probation') return false;
+  if (!contract || ['probation','internship'].includes(contract.kind)) return false;
   if (!contract.end_date) return true;
   const next = new Date(Date.parse(contract.end_date) + 86400000).toISOString().slice(0, 10);
   return next >= addCalendarMonths(contract.start_date, months);
 }
 
 export function validateContract(body) {
-  if (!['indefinite','fixed_term','probation','short_term'].includes(body.kind)) fail(422,'Loại hợp đồng không hợp lệ');
+  if (!['indefinite','fixed_term','probation','short_term','internship'].includes(body.kind)) fail(422,'Loại hợp đồng không hợp lệ');
   if (!isCalendarDate(body.start_date)) fail(422,'Ngày bắt đầu không hợp lệ');
   const end=body.end_date || null;
   if (end && !isCalendarDate(end)) fail(422,'Ngày kết thúc không hợp lệ');
@@ -30,7 +30,7 @@ export function validateContract(body) {
   if (end && end<body.start_date) fail(422,'Ngày kết thúc không được trước ngày bắt đầu');
   if (body.kind==='fixed_term' && end>addCalendarMonths(body.start_date,36)) fail(422,'Hợp đồng xác định thời hạn tối đa 36 tháng');
   if (body.kind==='short_term' && end>=addCalendarMonths(body.start_date,1)) fail(422,'Hợp đồng ngắn hạn cũ chỉ áp dụng dưới 1 tháng');
-  if (!Number.isFinite(Number(body.salary)) || Number(body.salary)<=0) fail(422,'Mức lương không hợp lệ');
+  if (!Number.isFinite(Number(body.salary)) || Number(body.salary)<(body.kind==='internship'?0:1)) fail(422,'Mức lương không hợp lệ');
   if (!['month','day','hour'].includes(body.pay_unit??'month')) fail(422,'Đơn vị trả lương không hợp lệ');
   if (body.kind==='probation') {
     const max={manager:180,degree:60,vocational:30,other:6}[body.probation_grade];
@@ -70,20 +70,20 @@ const plusDays = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86400000)
 export function contractAlerts({ contracts, employees, today, days = 30 }) {
   const out = [];
   for (const c of contracts) {
-    if (c.status === 'terminated' || c.terminated_on || !c.end_date) continue;
+    if (c.status === 'terminated' || c.terminated_on || !c.end_date || c.start_date > today) continue;
     const e = employees.find(x => String(x.id) === String(c.employee_id));
     if (!e || e.status !== 'active' || (e.resigned_on && e.resigned_on <= c.end_date)) continue;
     const successor = contracts.some(x => x !== c && String(x.employee_id) === String(c.employee_id) && x.status !== 'terminated' && x.start_date > c.start_date && x.start_date <= plusDays(c.end_date, 1));
     if (successor) continue;
     const base = { contract_id: c.id, contract_no: c.contract_no ?? null, employee_id: e.id, code: e.code, name: e.full_name, department: e.department, kind: c.kind, end_date: c.end_date };
     if (c.end_date >= today && c.end_date <= plusDays(today, days)) {
-      const notice = c.kind === 'probation' ? null : plusDays(c.end_date, -15);
+      const notice = null;
       out.push({ ...base, category: 'expiring', days_left: dayDiff(today, c.end_date), notice_deadline: notice, notice_overdue: !!notice && notice < today,
         action: c.kind === 'probation' ? 'Đánh giá kết quả thử việc và thông báo cho người lao động khi kết thúc thử việc (Điều 27 BLLĐ)'
-          : `Gia hạn/ký hợp đồng mới hoặc gửi thông báo chấm dứt bằng văn bản trước ngày ${notice} (ít nhất 15 ngày, khoản 1 Điều 45 BLLĐ)` });
+          : c.kind === 'internship' ? 'Đánh giá kết quả thực tập, chuyển chính thức hoặc kết thúc' : 'Rà soát ký hợp đồng kế tiếp hoặc thông báo chấm dứt bằng văn bản (Điều 45 BLLĐ)' });
     } else if (c.end_date < today) {
       const since = dayDiff(c.end_date, today);
-      const converted = c.kind !== 'probation' && since > 30;
+      const converted = !['probation','internship'].includes(c.kind) && since > 30;
       out.push({ ...base, category: 'expired_working', days_since: since, deadline: plusDays(c.end_date, 30), converted_to_indefinite: converted,
         action: c.kind === 'probation' ? 'Thử việc đã kết thúc mà chưa có hợp đồng lao động: ký hợp đồng lao động hoặc chấm dứt (Điều 27 BLLĐ)'
           : converted ? 'Đã quá 30 ngày kể từ khi hết hạn mà chưa ký hợp đồng mới: nếu người lao động vẫn làm việc thì hợp đồng đã trở thành không xác định thời hạn (điểm b khoản 2 Điều 20 BLLĐ); cần lập hợp đồng ghi nhận hoặc xử lý chấm dứt'
@@ -99,7 +99,7 @@ export function contractAlerts({ contracts, employees, today, days = 30 }) {
  * probation: no notice (Điều 27 khoản 2). Mutual agreement / contract expiry need no notice under these articles.
  */
 export function requiredNotice(contract) {
-  if (!contract || contract.kind === 'probation') return { days: 0, unit: 'calendar' };
+  if (!contract || ['probation','internship'].includes(contract.kind)) return { days: 0, unit: 'calendar' };
   if (!contract.end_date) return { days: 45, unit: 'calendar' };
   return hasContractMonths(contract, 12) ? { days: 30, unit: 'calendar' } : { days: 3, unit: 'working' };
 }

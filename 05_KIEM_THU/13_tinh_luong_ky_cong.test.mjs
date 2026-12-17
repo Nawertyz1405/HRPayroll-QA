@@ -203,7 +203,7 @@ test('calendar helper: production holidays count only when the worker would have
 test('#09 progressive tax uses personal and dependant deductions after compulsory insurance', () => {
   const tax = { brackets: [[10000000, 5], [30000000, 10], [60000000, 20], [100000000, 30], [null, 35]], personal_deduction: 15500000, dependent_deduction: 6200000 };
   const ins = { emp_bhxh: 8, emp_bhyt: 1.5, emp_bhtn: 1, reference_salary: 2530000, salary_cap: 50600000 };
-  const r = calculateEmployeePayroll({ employee: { id: 1, base_salary: 40000000, dependents: 1 }, period: per, config: { standard_days: 22 }, taxPolicy: tax, insurancePolicy: ins,
+  const r = calculateEmployeePayroll({ employee: { id: 1, base_salary: 40000000, dependents: 1 }, period: per, config: { standard_days: 22, attendance_bonus_amount: 0 }, taxPolicy: tax, insurancePolicy: ins,
     attendance: Array.from({ length: 22 }, (_, i) => ({ work_day: 1, work_date: `2026-12-${String(i + 1).padStart(2, '0')}` })) });
   // Independent: insurance 10.5% x 40M = 4.2M; taxable 40M - 4.2M - 15.5M - 6.2M = 14.1M; tax 10M x 5% + 4.1M x 10% = 910,000
   assert.equal(r.bhxh + r.bhyt + r.bhtn, 4200000);

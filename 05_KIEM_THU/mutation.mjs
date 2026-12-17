@@ -17,7 +17,7 @@ const MUTANTS = [
   ['OT', 'lib/payroll.mjs', "dayType==='weekly_off'?2:1.5", "dayType==='weekly_off'?2:1", ['calc']],
   ['OT', 'lib/payroll.mjs', "o.status==='approved'", "o.status!=='rejected'", ['calc']],
   ['OT night', 'lib/payroll.mjs', "positive(config.night_allowance_rate??30)/100)+.2*actualDayReference", "positive(config.night_allowance_rate??30)/100)+.2", ['calc']],
-  ['Thuế', 'lib/payroll.mjs', 'tax+=slice*positive(percent)/100', 'tax+=slice*positive(percent)/200', ['calc']],
+  ['Thuế', 'lib/payroll.mjs', 'amount=slice*rate/100', 'amount=slice*rate/200', ['calc']],
   ['Thuế', 'lib/payroll.mjs', '-positive(taxPolicy.personal_deduction??0)', '-0', ['calc', 'legacy']],
   ['Thuế', 'lib/payroll.mjs', "const flatDue=(gross-exempt>=Number(taxPolicy.flat_threshold??2000000)", "const flatDue=(gross>=Number(taxPolicy.flat_threshold??2000000)", ['calc', 'legacy']],
   ['Bảo hiểm', 'lib/payroll.mjs', 'const capOf=b=>Math.min(b,positive(insurancePolicy.salary_cap??b));', 'const capOf=b=>b;', ['calc', 'legacy']],
@@ -34,7 +34,7 @@ const MUTANTS = [
   ['Quyền', 'lib/routes/attendance.mjs', "     requireRole(user,periodMatch[2]==='confirm'?'attendance.confirm':'attendance.lock');\n", '', ['security']],
   // Former survivor: now detected by a test that widens the role matrix at runtime (defense in depth).
   ['Quyền (phòng thủ nhiều lớp)', 'lib/routes/attendance.mjs', "if(a.requested_by===user.id)fail(403,'Không tự duyệt yêu cầu của mình');", '', ['security']],
-  ['Quyền', 'lib/routes/leave.mjs', "date:l.start_date});if(!right.ok)fail(403,right.reason);", "date:l.start_date});if(false)fail(403,right.reason);", ['security', 'api']],
+  ['Quyền', 'lib/routes/leave.mjs', "date:today()});if(!right.ok)fail(403,right.reason);", "date:today()});if(false)fail(403,right.reason);", ['security', 'api']],
   ['Dashboard', 'lib/routes/reports.mjs', 'contracts_expiring:contracts.filter(c=>ids.has(c.employee_id)&&', 'contracts_expiring:contracts.filter(c=>', ['security']],
   ['Dashboard', 'lib/routes/reports.mjs', "const finalRuns=periodRuns.filter(r=>['approved','published'].includes(r.status));", 'const finalRuns=periodRuns;', ['security']],
   ['Lịch sử (tháng 1)', 'lib/demo-history.mjs', 'const lastDay = addDays(asOf, -1);', 'const lastDay = asOf;', ['srs']],
@@ -102,7 +102,7 @@ const MUTANTS = [
   ['Xác minh chính sách khi duyệt', 'lib/routes/payroll.mjs', 'if([...used].some(id=>!all_.some(p=>p.id===id&&p.is_verified===true)))fail(409,', 'if(false)fail(409,', ['api']],
   ['Phiên bản mới khi bảng còn nháp', 'lib/routes/policies.mjs', "const affected=runs.filter(r=>['approved','published'].includes(r.status)&&", "const affected=runs.filter(r=>r.status!=='rejected'&&", ['api']],
   ['Tra cứu giới hạn ngày theo chế độ', 'lib/routes/policies.mjs', 'day_rules:OT_LIMIT_RULES}', 'day_rules:[]}', ['api']],
-  ['Phân công OT theo chế độ', 'lib/routes/production.mjs', "regime:['daily','weekly'].includes(e.ot_regime)?e.ot_regime:null", "regime:'daily'", ['api']],
+  ['Phân công OT theo chế độ', 'lib/routes/production.mjs', 'regime:e.ot_regime', "regime:'daily'", ['api']],
   ['Không tự duyệt đơn', 'lib/approval.mjs', "if (same(approver.employee_id, employee.id)) return", "if (false) return", ['api']],
   ['HR/Admin không duyệt', 'lib/approval.mjs', "if (['hr', 'admin', 'accountant'].includes(approver.role)) return", "if (false) return", ['api']],
   ['Quản lý chuyển Ban Giám đốc', 'lib/approval.mjs', "if (MANAGER_ROLES.includes(requester?.role)) return 'director';", "", ['api']],
@@ -110,7 +110,7 @@ const MUTANTS = [
   ['Ủy quyền còn hiệu lực', 'lib/approval.mjs', "d && !d.revoked_at && d.start_date <= date && d.end_date >= date", "d && d.start_date <= date", ['api']],
   ['Không ủy quyền cho HR', 'lib/approval.mjs', "if (!allowed.includes(delegate.role)) return", "if (false) return", ['api']],
   ['Cảnh báo HĐ 30 ngày', 'lib/validation/contract.mjs', "if (c.end_date >= today && c.end_date <= plusDays(today, days)) {", "if (c.end_date >= today && c.end_date <= plusDays(today, 1)) {", ['api']],
-  ['Quá 30 ngày thành KXĐ', 'lib/validation/contract.mjs', "const converted = c.kind !== 'probation' && since > 30;", "const converted = false;", ['api']],
+  ['Quá 30 ngày thành KXĐ', 'lib/validation/contract.mjs', "const converted = !['probation','internship'].includes(c.kind) && since > 30;", "const converted = false;", ['api']],
   ['Báo trước khi đơn phương', 'lib/routes/contracts.mjs', "if(given<need.days&&!notice.basis)fail(422,", "if(false)fail(422,", ['api']],
   ['BHXH người nước ngoài 12 tháng', 'lib/payroll.mjs', "hasContractMonths(contract,12)&&!foreignExempt", "hasContractMonths(contract,1)&&!foreignExempt", ['rules']],
   ['Căn cứ BH hợp đồng giờ', 'lib/payroll.mjs', "const monthlyBase=positive(contract?.insurance_salary ?? derivedMonthly ??", "const monthlyBase=positive(contract?.insurance_salary ?? (unitPaid?0:null) ??", ['rules']],
@@ -125,13 +125,15 @@ const MUTANTS = [
   ['Kiểm tra trùng đơn trong giao dịch', 'lib/routes/leave.mjs', "(await all('leave')).some(x=>x.employee_id===user.employee_id", "[].some(x=>x.employee_id===user.employee_id", ['api']],
   ['Thâm niên tính đủ năm vào 01/01', 'lib/periods.mjs', "(h.slice(5) > '01-01' ? 1 : 0)", "(h.slice(5) >= '01-01' ? 1 : 0)", ['api']],
   ['Miễn thuế tiền ăn ca', 'lib/payroll.mjs', "const mealExempt=money(Math.min(mealAllowance,mealCap));", "const mealExempt=money(mealAllowance);", ['api']],
-  ['Giám đốc duy nhất ghi nhận', 'lib/routes/leave.mjs', "const soleHead=requester?.role==='director'&&!primaryApprovers({employee,requester,users,emps}).length;", "const soleHead=false;", ['api']],
+  ['Giám đốc không gửi đơn nghỉ', 'lib/roles.mjs', '"leave.create": [\n      "accountant",', '"leave.create": [\n      "director",\n      "accountant",', ['api']],
   ['Phép chưa nghỉ theo ngày làm việc tháng trước', 'lib/calculations/settlement.mjs', "const daily = normalDays ? monthSalary / normalDays : 0;", "const daily = monthSalary / 26;", ['api']],
   ['Trợ cấp thôi việc chỉ phần không BHTN', 'lib/calculations/settlement.mjs', "if (!insured) uncoveredMonths += m;", "uncoveredMonths += m;", ['api']]
 ];
 const run = suites => {
   for (const key of suites) for (const args of SUITES[key]) {
     const r = spawnSync(process.execPath, args, { cwd: tmp, encoding: 'utf8', timeout: 300000, env: { ...process.env, HRP_REAL_DB: '' } });
+    if (r.error) throw r.error;
+    if (r.signal) throw Error(`Mutation suite ${key} terminated by ${r.signal}`);
     if (r.status !== 0) return { failed: true, by: key + ':' + args.filter(a => !a.startsWith('--')).map(a => path.basename(a)).join('+') };
   }
   return { failed: false };
@@ -139,7 +141,11 @@ const run = suites => {
 try {
   for (const d of ['03_BACKEND_API', '05_KIEM_THU', '02_CO_SO_DU_LIEU', '06_CONG_CU']) fs.cpSync(path.join(root, d), path.join(tmp, d), { recursive: true, filter: s => !s.includes('node_modules') });
   fs.cpSync(path.join(root, '04_FRONTEND_WEB', 'src'), path.join(tmp, '04_FRONTEND_WEB', 'src'), { recursive: true });
-  fs.symlinkSync(path.join(root, 'node_modules'), path.join(tmp, 'node_modules'));
+  if (process.platform === 'win32') {
+    fs.cpSync(path.join(root, 'node_modules'), path.join(tmp, 'node_modules'), { recursive: true });
+  } else {
+    fs.symlinkSync(path.join(root, 'node_modules'), path.join(tmp, 'node_modules'), 'dir');
+  }
   fs.copyFileSync(path.join(root, 'package.json'), path.join(tmp, 'package.json'));
   const baseline = run(Object.keys(SUITES));
   if (baseline.failed) throw Error('Baseline failed (' + baseline.by + '); mutation score invalid');

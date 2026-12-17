@@ -109,7 +109,6 @@ export default {
     "attendance.punch": [
       "accountant",
       "dept_head",
-      "director",
       "foreman",
       "hr",
       "office_staff",
@@ -134,7 +133,6 @@ export default {
     "leave.create": [
       "accountant",
       "dept_head",
-      "director",
       "foreman",
       "hr",
       "office_staff",

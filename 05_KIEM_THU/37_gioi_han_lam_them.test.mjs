@@ -119,6 +119,10 @@ test('04: cảnh báo mới -> "Chờ rà soát" kể cả khi đã đánh dấu
   // Quyết định chịu thuế giữ nguyên (thận trọng); verified=false luôn chịu thuế.
   assert.equal(lines(run({ ...base, overtime: [ot({ work_date: d, minutes: 360, tax_exemption_review: { ...review, decision: 'taxable' } })] }))[0].status, 'taxable');
   assert.equal(lines(run({ ...base, overtime: [ot({ work_date: d, tax_exemption_verified: false })] }))[0].status, 'taxable');
+  const unconfirmed = lines(run({ ...base, employee: { ot_regime: null },
+    overtime: [ot({ work_date: d, tax_exemption_verified: true })] }))[0];
+  assert.match(unconfirmed.reasons.join(), /Chưa xác nhận chế độ giờ làm/);
+  assert.equal(unconfirmed.status, 'pending_review');
 });
 
 test('06: dòng làm đêm thông thường — thiếu giờ vào/ra hoặc nhập tay thì chờ Kế toán xác nhận', () => {
@@ -133,6 +137,12 @@ test('06: dòng làm đêm thông thường — thiếu giờ vào/ra hoặc nh�
   assert.match(night({ source: 'manual' }).lines[0].reasons.join(), /nhập\/điều chỉnh thủ công/);
   const rv = night({ check_in: null, tax_exemption_review: { decision: 'exempt', basis: 'Biên bản trực đêm', reasons: ['Thiếu giờ vào/ra thực tế để xác định giờ làm đêm'] } });
   assert.equal(rv.lines[0].status, 'exempt'); assert.equal(rv.exempt, ok.exempt);
+  const previousReview = rv.lines[0].review;
+  const staleReview = night({ check_in: null, source: 'manual', tax_exemption_review: previousReview });
+  assert.equal(staleReview.lines[0].status, 'pending_review');
+  assert.equal(staleReview.lines[0].review.stale, true);
+  const { reasons, ...legacyReview } = previousReview;
+  assert.equal(night({ check_in: null, tax_exemption_review: legacyReview }).lines[0].status, 'pending_review');
   assert.equal(night({ tax_exemption_verified: false }).lines[0].status, 'taxable');
   assert.deepEqual(night({}, { taxPolicy: { brackets: [[null, 5]] } }).lines, [], 'chưa áp dụng miễn thuế: không có dòng rà soát');
 });

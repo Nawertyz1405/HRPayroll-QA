@@ -1,0 +1,66 @@
+{
+  "when": "2026-12-17T08:14:17.507Z",
+  "runtime": "wrangler dev (workerd) + embedded PostgreSQL 17 via Hyperdrive local connection",
+  "results": [
+    {
+      "id": "CF01",
+      "title": "health through Worker + Hyperdrive (local) reports schema ready",
+      "result": "PASS",
+      "detail": "006-production-team"
+    },
+    {
+      "id": "CF02",
+      "title": "bootstrap demo data refused without setup key",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "CF03",
+      "title": "bootstrap demo data with setup key (writes in one transaction on PostgreSQL)",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "CF04",
+      "title": "all 15 demo accounts log in (scrypt in workerd node:crypto)",
+      "result": "PASS",
+      "detail": "15/15"
+    },
+    {
+      "id": "CF05",
+      "title": "wrong password 401, no token 401",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "CF06",
+      "title": "RBAC: worker cannot list employees, HR can",
+      "result": "PASS",
+      "detail": "total=200"
+    },
+    {
+      "id": "CF07",
+      "title": "concurrent identical check-ins → exactly one record (row lock / unique index through Worker)",
+      "result": "PASS",
+      "detail": "200,409,409,409,409"
+    },
+    {
+      "id": "CF08",
+      "title": "audit log is append-only at database level",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "CF09",
+      "title": "SPA: deep link returns index.html; security headers present",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "id": "CF10",
+      "title": "unknown API path → JSON 404 (not the SPA)",
+      "result": "PASS",
+      "detail": ""
+    }
+  ]
+}

@@ -21,7 +21,7 @@ async function startDatabase(){
   try{({default:EmbeddedPostgres}=await import('embedded-postgres'));}
   catch{throw new Error('Thiếu gói embedded-postgres. Chạy: npm install (thư mục gốc dự án) rồi chạy lại.');}
   const port=56000+Math.floor(Math.random()*2000);
-  embedded=new EmbeddedPostgres({databaseDir:dataDir,user:'postgres',password:'qa-only',port,persistent:false,postgresFlags:["-c","listen_addresses=127.0.0.1","-c","unix_socket_directories="],onLog:msg=>{if(/FATAL/.test(msg))console.error(msg)},onError:()=>{}});
+  embedded=new EmbeddedPostgres({databaseDir:dataDir,user:'postgres',password:'qa-only',port,persistent:false,initdbFlags:['--encoding=UTF8','--locale=C'],postgresFlags:["-c","listen_addresses=127.0.0.1","-c","unix_socket_directories="],onLog:msg=>{if(/FATAL/.test(msg))console.error(msg)},onError:()=>{}});
   await embedded.initialise();await embedded.start();
   baseUrl=`postgres://postgres:qa-only@127.0.0.1:${port}/postgres`;
   console.log(`Embedded PostgreSQL started on 127.0.0.1:${port}`);

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
+import { State } from "./ui";
 
 // Approved scope: FaceID/fingerprint devices and GPS/Wi-Fi are SIMULATED (HRPAYROLL_DEVICE_MODE=simulated).
 // Nothing here performs biometric recognition. A browser cannot read Wi-Fi BSSID, so it is entered manually.
@@ -28,7 +29,8 @@ export default function SimulatedChannels({ onMessage }: { onMessage: (m: string
       (p) => setGps({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy_m: Math.round(p.coords.accuracy) }),
       (e) => onMessage(`Không lấy được vị trí: ${e.message}`), { enableHighAccuracy: true, timeout: 10000 });
   };
-  if (ch.isLoading || ch.error || ch.data?.device_mode !== "simulated") return null;
+  if (ch.isError) return <State error={ch.error} />;
+  if (ch.data?.device_mode !== "simulated") return null;
   const c = ch.data;
   const canGps = c.gps_wifi && !!user?.employee_id && can("attendance.punch");
   const canDevice = can("device.ingest");

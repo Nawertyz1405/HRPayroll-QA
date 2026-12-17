@@ -52,35 +52,31 @@ function PayrollAttendanceDays({ runId, person }: { runId: number; person: { emp
   </Card>;
 }
 
-const neg = (n: number) => (n ? -n : 0);
 function Payslip({ i, title }: { i: any; title: string }) {
-  const sn = i.snapshot ?? {}; const info = i.contract_info;
-  const rows: [string, number, boolean?][] = [["Lương theo ngày công (" + i.work_days + (sn.standard_days ? " / " + sn.standard_days + " công chuẩn" : " công") + ")", i.work_pay], ["Tiền làm thêm giờ (đã duyệt)", i.ot_pay], ["Phụ cấp", i.allowance], ["Thưởng", i.bonus], ["Tổng thu nhập", i.gross, true],
-    ["BHXH", neg(i.bhxh)], ["BHYT", neg(i.bhyt)], ["BHTN", neg(i.bhtn)], ["Thuế TNCN", neg(i.tax)], ["Phạt đi muộn", neg(Number(sn.late_penalty_demo||0))], ["Khấu trừ khác", neg(Number(i.other_deduction||0)-Number(sn.late_penalty_demo||0))], ["Tổng khấu trừ", neg(i.total_deduction), true], ["Thực nhận", i.net, true]];
-  return <Card title={title}><div className="mb-2 text-sm text-slate-500">{i.code} · {i.name}</div>
-    <dl className="space-y-1 text-sm">{rows.map(([k, v, b]) => <div key={k} className={`flex justify-between rounded px-2 py-1 ${b ? "bg-brand-50 font-semibold" : ""}`}><dt>{k}</dt><dd className={`shrink-0 pl-2 tabular-nums ${v < 0 ? "text-red-500" : ""}`}>{vnd(v)}</dd></div>)}</dl>
-    {i.errors?.length > 0 && <div className="mt-2 rounded bg-red-50 p-2 text-xs text-red-600">{i.errors.join("; ")}</div>}
-    <details className="mt-4 rounded-xl border border-slate-200 p-3 text-sm">
-      <summary className="mb-2 cursor-pointer font-semibold text-slate-900">Chi tiết căn cứ tính lương</summary>
-      <dl className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] gap-x-3 gap-y-2">
-        <dt>Loại hợp đồng</dt><dd className="break-words">{contractLabel(info?.kind ?? sn.contract_kind)}</dd>
-        {info?.short_term && <><dt>Thời hạn</dt><dd>Dưới 1 tháng</dd></>}
-        <dt>Số hợp đồng</dt><dd className="break-words">{info?.contract_no ?? sn.contract_no ?? "Chưa lưu"}</dd>
-        <dt>Hình thức làm việc</dt><dd>{WORK_TYPE_LABELS[info?.work_type ?? sn.work_type] ?? "Chưa xác định"}</dd>
-        <dt>Mức lương làm căn cứ</dt><dd>{moneyLabel(sn.base_salary)}{sn.pay_unit && PAY_UNIT_LABELS[sn.pay_unit] ? `/${PAY_UNIT_LABELS[sn.pay_unit]}` : ""}</dd>
-        <dt>Đơn giá ngày / giờ đã lưu</dt><dd>{moneyLabel(sn.daily_rate)} / {moneyLabel(sn.hourly_rate)}</dd>
-        <dt>Phương pháp tính thuế</dt><dd>{({ progressive:"Biểu lũy tiến", nonresident:"Không cư trú", flat:"Khấu trừ theo tỷ lệ" } as Record<string,string>)[sn.tax_mode] ?? "Chưa lưu"}</dd>
-        <dt>Thu nhập tính thuế</dt><dd>{moneyLabel(sn.taxable_income)}</dd>
-        <dt>Phiên bản thuế / bảo hiểm</dt><dd>{sn.policy_versions?.tax ?? "Chưa lưu"} / {sn.policy_versions?.insurance ?? "Chưa lưu"}</dd>
-      </dl>
-      {info?.source === "contract_history" && <p className="mt-3 rounded-lg bg-amber-50 p-2 text-amber-900">Loại hợp đồng được đối chiếu từ hồ sơ trong kỳ. Bảng lương cũ chưa lưu loại hợp đồng đã dùng khi tính.</p>}
-      {sn.insurance_types && <div className="mt-3"><Table head={["Bảo hiểm", "Căn cứ đóng", "Tỷ lệ NLĐ", "Khấu trừ"]}>
-        {["bhxh","bhyt","bhtn"].map(key => { const b=sn.insurance_types[key]; return b && <tr key={key}><td>{key.toUpperCase()}</td><td>{moneyLabel(b.base)}</td><td>{b.due ? `${b.employee_rate}%` : "—"}</td><td>{moneyLabel(b.employee)}</td></tr>; })}
-      </Table></div>}
-      {Number(sn.ot_tax_exempt) > 0 && <p className="mt-3">Thu nhập miễn thuế (OT, làm đêm): {moneyLabel(sn.ot_tax_exempt)}</p>}
-      {sn.tax_exemption?.ot?.pay > 0 && <p className="mt-2">OT miễn thuế {moneyLabel(sn.tax_exemption.ot.exempt)} · chịu thuế {moneyLabel(sn.tax_exemption.ot.taxable)}{sn.tax_exemption.ot.pending_review > 0 && <> · chờ rà soát {moneyLabel(sn.tax_exemption.ot.pending_review)}</>}</p>}
-    </details></Card>;
-
+  const sn = i.snapshot ?? {}, t = sn.tax_calculation ?? {}, d = sn.tax_details ?? {};
+  const period = i.month && i.year ? `${String(i.month).padStart(2,"0")}/${i.year}` : title;
+  const rates = (t.brackets ?? []).filter((b:any)=>Number(b.base)>0).map((b:any)=>b.rate);
+  const taxRate = Number(i.tax) === 0 ? "không phát sinh" : t.rate != null ? `${t.rate}%` : rates.length ? rates.map((r:number)=>`${r}%`).join(", ") : "chưa lưu";
+  const insuranceLabel = (key:string) => { const x=sn.insurance_types?.[key]; return `${key.toUpperCase()} (${x?.due === false ? "0%" : x?.employee_rate != null ? `${x.employee_rate}%` : "chưa lưu"})`; };
+  const insurance = Number(i.bhxh)+Number(i.bhyt)+Number(i.bhtn);
+  const section = (heading:string, rows:[string,any][]) => <section className="mb-3"><h3 className="mb-1 font-semibold">{heading}</h3><dl className="text-sm">{rows.map(([k,v])=><div key={k} className="flex justify-between gap-3 border-b border-slate-100 py-1"><dt>{k}</dt><dd className="text-right tabular-nums">{moneyLabel(v)}</dd></div>)}</dl></section>;
+  const ref=useRef<HTMLDivElement>(null);
+  const printPDF=()=>{
+    const w=window.open("","_blank","width=800,height=900"); if(!w){window.alert("Vui lòng cho phép cửa sổ bật lên để lưu PDF.");return;}
+    w.document.title=`PhieuLuong_${i.code}_${period.replace(/\//g,"-")}`;
+    const style=w.document.createElement("style");style.textContent="@page{size:A4;margin:12mm}body{font:12px Arial,sans-serif;color:#1c1f1d}h2{text-align:center;font-size:18px}h3{font-size:13px;margin:12px 0 4px}dl{margin:0}dl>div{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:3px 0;gap:12px}dd{margin:0;text-align:right}section{break-inside:avoid}p{margin:4px 0}";w.document.head.append(style);
+    if(ref.current)w.document.body.append(ref.current.cloneNode(true));w.opener=null;w.focus();w.print();
+  };
+  return <Card title={title}><div className="mb-3 flex justify-end"><button className="btn-outline" onClick={printPDF}>Tải PDF / In</button></div><div ref={ref}>
+    <h2 className="mb-2 text-center text-lg font-bold">PHIẾU LƯƠNG {period}</h2>
+    <div className="mb-3 rounded-lg bg-slate-50 p-3 text-sm"><p><b>{i.code} · {i.name}</b></p><p>Phòng ban: {i.department ?? "—"}</p><p>Chức vụ: {sn.position || (i.profile_position ? `${i.profile_position} (hồ sơ hiện tại)` : "Chưa có dữ liệu")}</p><p>Hợp đồng: {contractLabel(i.contract_info?.kind ?? sn.contract_kind)}</p><p>Người phụ thuộc: {d.dependents ?? (i.profile_dependents != null ? `${i.profile_dependents} (hồ sơ hiện tại)` : "Chưa có dữ liệu")}</p><p>Công hưởng lương / Công chuẩn: {i.work_days} / {sn.standard_days ?? "—"}</p><p>Lương cơ bản: {moneyLabel(sn.base_salary)}</p></div>
+    {section("I. Thu nhập", [["Lương theo công",i.work_pay],["Tăng ca",i.ot_pay],["Phụ cấp và làm đêm",Number(i.allowance)-Number(sn.termination_settlement?.total??0)],...(sn.termination_settlement ? [["Phép năm chưa sử dụng",sn.termination_settlement.annual_leave?.payout],["Trợ cấp thôi việc",sn.termination_settlement.severance?.amount]] as [string,any][] : []),...(sn.income?.attendance_bonus ? [["Thưởng chuyên cần",sn.income.attendance_bonus] as [string,any]] : []),["Thưởng khác",sn.income?.bonus ?? (sn.income?.back_pay == null ? i.bonus : undefined)],...(sn.income?.back_pay ? [["Truy lĩnh",sn.income.back_pay] as [string,any]] : []),["Tổng thu nhập",i.gross]])}
+    {section("II. Bảo hiểm", [[insuranceLabel("bhxh"),i.bhxh],[insuranceLabel("bhyt"),i.bhyt],[insuranceLabel("bhtn"),i.bhtn],["Tổng bảo hiểm",insurance]])}
+    {section("III. Thuế thu nhập cá nhân", [["Thu nhập chịu thuế",d.assessable_income ?? (sn.ot_tax_exempt != null ? Number(i.gross)-Number(sn.ot_tax_exempt):undefined)],["Giảm trừ bảo hiểm",d.insurance_deduction],["Giảm trừ bản thân",d.personal_deduction],["Giảm trừ người phụ thuộc",d.dependent_deduction],["Thu nhập tính thuế",sn.taxable_income],[`Thuế TNCN (${taxRate})`,i.tax]])}
+    {section("IV. Tổng kết", [["Tổng thu nhập",i.gross],["Bảo hiểm",insurance],["Thuế TNCN",i.tax],["Khấu trừ khác",i.other_deduction],["Tổng khấu trừ",i.total_deduction]])}
+    <p className="rounded bg-brand-50 p-3 text-lg font-bold">LƯƠNG THỰC LĨNH: {moneyLabel(i.net)}</p>
+    {i.errors?.length > 0 && <p className="text-red-600">{i.errors.join("; ")}</p>}
+  </div></Card>;
 }
 
 export default function Payroll({ selfOnly = false }: { selfOnly?: boolean }) {
@@ -294,7 +290,7 @@ export default function Payroll({ selfOnly = false }: { selfOnly?: boolean }) {
             </tr>;
           })}</Table>
           <Pagination page={page} total={detail.data.total} size={10} onPage={next => { setPage(next); setSel(null); }} /></>}</Card>
-        <div ref={detailPanel} className="min-w-0 scroll-mt-24">{sel ? <Payslip i={sel} title="Chi tiết lương" /> : <Card title="Chi tiết lương"><p className="text-sm text-slate-400">Chọn mã nhân viên để xem chi tiết</p></Card>}</div></div>
+        <div ref={detailPanel} className="min-w-0 scroll-mt-24">{sel ? <Payslip i={sel} title={`Kỳ lương ${String(detail.data?.run?.month ?? "").padStart(2,"0")}/${detail.data?.run?.year ?? ""}`} /> : <Card title="Chi tiết lương"><p className="text-sm text-slate-400">Chọn mã nhân viên để xem chi tiết</p></Card>}</div></div>
       {sel && cur && <PayrollAttendanceDays runId={cur} person={sel} />}
     </div>
   );

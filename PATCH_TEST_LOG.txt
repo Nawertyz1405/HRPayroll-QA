@@ -1,0 +1,88 @@
+TAP version 13
+# Subtest: restViolation: 12-hour rest across midnight in both orders
+ok 1 - restViolation: 12-hour rest across midnight in both orders
+  ---
+  duration_ms: 1.075772
+  type: 'test'
+  ...
+# Subtest: shift change requests: same shift, approved leave, rest time, duplicate pending
+ok 2 - shift change requests: same shift, approved leave, rest time, duplicate pending
+  ---
+  duration_ms: 14.593412
+  type: 'test'
+  ...
+# Subtest: shift change decisions: self, rejected, vanished shift, rest, leave, update vs insert
+ok 3 - shift change decisions: self, rejected, vanished shift, rest, leave, update vs insert
+  ---
+  duration_ms: 18.044349
+  type: 'test'
+  ...
+# Subtest: registrations, rotation, bulk assignment, staffing requirements and coverage
+ok 4 - registrations, rotation, bulk assignment, staffing requirements and coverage
+  ---
+  duration_ms: 140.646324
+  type: 'test'
+  ...
+# Subtest: punch: in, duplicate in, out, duplicate out, out without in, channels
+ok 5 - punch: in, duplicate in, out, duplicate out, out without in, channels
+  ---
+  duration_ms: 38.158539
+  type: 'test'
+  ...
+# Subtest: confirm/lock: not ended, pending leave/OT, unconfirmed departments, no attendance; role first
+ok 6 - confirm/lock: not ended, pending leave/OT, unconfirmed departments, no attendance; role first
+  ---
+  duration_ms: 28.537601
+  type: 'test'
+  ...
+# Subtest: attendance browse: period/month/day/range/kind filters, summary variants, scope
+ok 7 - attendance browse: period/month/day/range/kind filters, summary variants, scope
+  ---
+  duration_ms: 237.341398
+  type: 'test'
+  ...
+# Subtest: employee pay basis by pay unit; salary hidden from other roles
+ok 8 - employee pay basis by pay unit; salary hidden from other roles
+  ---
+  duration_ms: 10.194042
+  type: 'test'
+  ...
+# Subtest: legacy attendance rows without measured fields list as zeros; adjust check-out only
+ok 9 - legacy attendance rows without measured fields list as zeros; adjust check-out only
+  ---
+  duration_ms: 15.276338
+  type: 'test'
+  ...
+# Subtest: office: late check-in and OT after 18:00 recorded as pending weekday OT
+ok 10 - office: late check-in and OT after 18:00 recorded as pending weekday OT
+  ---
+  duration_ms: 194.856561
+  type: 'test'
+  ...
+# Subtest: production: overnight CA3 closes after midnight; OT needs an active production order
+ok 11 - production: overnight CA3 closes after midnight; OT needs an active production order
+  ---
+  duration_ms: 72.666393
+  type: 'test'
+  ...
+# Subtest: default production Sunday records actual approved-plan attendance as pending overtime and zero regular days
+ok 12 - default production Sunday records actual approved-plan attendance as pending overtime and zero regular days
+  ---
+  duration_ms: 108.137723
+  type: 'test'
+  ...
+# Subtest: simulated device events are replay-safe; GPS/Wi-Fi channel validates location and network
+ok 13 - simulated device events are replay-safe; GPS/Wi-Fi channel validates location and network
+  ---
+  duration_ms: 201.509719
+  type: 'test'
+  ...
+1..13
+# tests 13
+# suites 0
+# pass 13
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1180.893804

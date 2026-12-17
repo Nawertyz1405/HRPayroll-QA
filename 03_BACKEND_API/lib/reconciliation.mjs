@@ -13,6 +13,9 @@ const key = (e, d) => `${e}:${d}`;
 export function buildReconciliation({ year, lastDay, employees, contracts, attendance, assignments, leaves, overtime, shiftChanges, adjustments, runs, items, payslips, periods, holidays, policies }) {
   const byEmp = (rows) => Map.groupBy(rows, r => r.employee_id);
   const C = byEmp(contracts), A = byEmp(attendance), S = byEmp(assignments), L = byEmp(leaves.filter(l => l.status === 'approved'));
+  const approvedOvertime = byEmp(overtime.filter(o => o.status === 'approved'));
+  const yearAdjustments = byEmp(adjustments.filter(a => Number(a.year) === year));
+  const slipItem = new Set(payslips.map(s => s.payroll_item_id));
   const attKey = new Set(attendance.map(a => key(a.employee_id, a.work_date)));
   const asgByKey = new Map(assignments.map(a => [key(a.employee_id, a.work_date), a]));
   const paidHolidays = holidays.filter(h => ['national', 'compensatory'].includes(h.kind ?? 'national'));
@@ -29,7 +32,6 @@ export function buildReconciliation({ year, lastDay, employees, contracts, atten
     const live = runs.filter(r => r.year === year && r.month === m && r.status !== 'rejected');
     const liveIds = new Set(live.map(r => r.id)), pubIds = new Set(live.filter(r => r.status === 'published').map(r => r.id));
     const lines = items.filter(i => liveIds.has(i.run_id)), linesByEmp = byEmp(lines);
-    const slipItem = new Set(payslips.map(s => s.payroll_item_id));
     const row = { month, period: { start: b.start, end: b.end, status: p?.status ?? 'missing' }, employees: 0, attendance: { expected: 0, actual: 0, missing: 0, unscheduled: 0 },
       assignments: { expected: 0, actual: 0 }, leave_days: { approved: 0, in_timesheet: 0 }, overtime: { approved_hours: 0, paid_hours: 0 }, shift_changes: { approved: 0, applied: 0 },
       adjustments: { amount: 0, paid: 0 }, payroll: { expected_lines: 0, lines: lines.length, runs: live.map(r => ({ id: r.id, kind: r.run_kind ?? 'regular', status: r.status })) }, payslips: { expected: 0, actual: 0 }, explanations: 0 };
@@ -52,7 +54,7 @@ export function buildReconciliation({ year, lastDay, employees, contracts, atten
       }
       const schedSet = new Set(sched);
       for (const a of ownAtt) if (!schedSet.has(a.work_date)) row.attendance.unscheduled++; // e.g. approved weekend work: explained, not an error
-      const approvedOT = overtime.filter(o => o.employee_id === e.id && o.status === 'approved' && inP(o.work_date));
+      const approvedOT = (approvedOvertime.get(e.id) ?? []).filter(o => inP(o.work_date));
       const restOTDates = new Set(approvedOT.filter(o => ['weekly_off','holiday'].includes(o.day_type)).map(o => o.shift_work_date ?? o.work_date));
       if (e.block === 'production') for (const a of ownAtt.filter(a => a.status !== 'leave' && !holidaySet.has(a.work_date) &&
         !(a.rest_day_type && restOTDates.has(a.work_date)))) {
@@ -73,7 +75,7 @@ export function buildReconciliation({ year, lastDay, employees, contracts, atten
       row.overtime.approved_hours += otHours;
       const paidOT = Math.round(empLines.reduce((h, i) => h + Number(i.ot_hours || 0), 0) * 100) / 100;
       row.overtime.paid_hours += paidOT;
-      const adj = adjustments.filter(a => a.employee_id === e.id && Number(a.year) === year && Number(a.month) === m).reduce((s, a) => s + Number(a.amount || 0), 0);
+      const adj = (yearAdjustments.get(e.id) ?? []).filter(a => Number(a.month) === m).reduce((s, a) => s + Number(a.amount || 0), 0);
       const adjPaid = empLines.reduce((s, i) => s + Number(i.snapshot?.income?.bonus || 0) + Number(i.snapshot?.income?.back_pay || 0) + Number(i.snapshot?.income?.other_allowance || 0), 0);
       row.adjustments.amount += adj; row.adjustments.paid += adjPaid;
       const closed = b.end < lastDay;

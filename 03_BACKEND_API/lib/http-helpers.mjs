@@ -2,7 +2,7 @@ import { all, update, audit } from './db.mjs';
 import { fail, safeEmployee, scopedEmployees } from './auth.mjs';
 export const page=(list,params,size=10)=>{let p=Math.max(1,Number(params.get('page')||1));let n=Math.max(1,Math.min(200,Number(params.get('page_size')||size)));return {total:list.length,items:list.slice((p-1)*n,p*n)}};
 export const is=(a,b)=>String(a)===String(b);
-export const match=(text,q)=>{const norm=v=>String(v??'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLocaleLowerCase('vi');return norm(text).includes(norm(q));};
+export const match=(text,q)=>{const norm=v=>String(v??'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLocaleLowerCase('vi').replace(/đ/g,'d');return norm(text).includes(norm(q));};
 export const iso=(d)=>new Date(d).toISOString().slice(0,10);
 export const addDays=(s,n)=>iso(new Date(`${s}T00:00:00Z`).getTime()+n*86400000);
 export const dateTime=(d,t='00:00')=>Date.parse(`${d}T${t}:00+07:00`);

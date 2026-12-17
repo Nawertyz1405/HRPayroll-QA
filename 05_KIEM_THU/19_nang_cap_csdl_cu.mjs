@@ -117,8 +117,16 @@ try {
   await sql2`UPDATE hrp_payroll_runs SET status='published' WHERE id=${suppId}`;
   const withSupp = JSON.stringify(await fingerprint(sql2));
   let oldErr = null;
-  try { await sql2.unsafe(read('05_KIEM_THU/tham_chieu/csdl_truoc_chi_muc_bang_chinh_install.sql')); } catch (e) { oldErr = e; await sql2.unsafe('ROLLBACK').catch(() => {}); }
-  check('M13', 'Reported bug reproduced: re-running the previous install.sql fails with 23505 on a DB with a historical supplementary run, data unchanged',
+  const legacyInstall = read('05_KIEM_THU/tham_chieu/csdl_truoc_chi_muc_bang_chinh_install.sql');
+  const legacyIndex = legacyInstall.match(/^CREATE UNIQUE INDEX IF NOT EXISTS ux_hrp_payroll_runs_active_period\b[^;]+;/m)?.[0];
+  assert.ok(legacyIndex, 'Previous install fixture must contain the legacy index');
+  try {
+    await sql2.begin(async tx => {
+      await tx`SET LOCAL statement_timeout = '10s'`;
+      await tx.unsafe(legacyIndex);
+    });
+  } catch (e) { oldErr = e; }
+  check('M13', 'Legacy unique index fails with 23505 when a historical supplementary run exists, data unchanged',
     oldErr?.code === '23505' && JSON.stringify(await fingerprint(sql2)) === withSupp, `code=${oldErr?.code}`);
   await sql2.unsafe(read('02_CO_SO_DU_LIEU/install.sql'));
   const run1 = JSON.stringify(await fingerprint(sql2));

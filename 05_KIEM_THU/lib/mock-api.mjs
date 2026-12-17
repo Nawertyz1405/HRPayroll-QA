@@ -82,5 +82,9 @@ export async function startMockApi({history=false}={}){
   const boot=await call('/setup/bootstrap',{method:'POST',body:{history},setup:process.env.HRPAYROLL_SETUP_KEY});
   if(boot.status!==200)throw new Error('bootstrap '+boot.status+' '+JSON.stringify(boot.data));
   const login=async(username,password='Demo@12345678')=>{const r=await call('/auth/login',{method:'POST',body:{username,password}});if(r.status!==200)throw new Error('login '+username+' '+r.status);return r.data.access_token;};
+  // Fixture independent of the run date: near year end HR has already opened next year's leave fund (as in real operation),
+  // so tests that pick dates "today + N days" do not fail only because they cross 31/12.
+  {const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Ho_Chi_Minh'}).format(new Date());
+   if(Number(today.slice(5,7))===12){const hr=await login('hr1');const r=await call('/leave-balance/init',{method:'POST',token:hr,body:{year:Number(today.slice(0,4))+1}});if(r.status!==200)throw new Error('open next-year leave fund '+r.status);}}
   return {api,db,auth,call,login,boot:boot.data,cleanup:()=>fs.rmSync(cleanupDir,{recursive:true,force:true})};
 }

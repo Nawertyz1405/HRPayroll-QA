@@ -109,7 +109,9 @@ try {
     FROM hrp_payroll_items i JOIN hrp_payroll_runs r ON r.id=i.run_id WHERE r.year=2026 AND r.month=10 AND i.code='NV010'`;
   assert.equal(fullOffice.length,1);assert.equal(fullOffice[0].src,'calendar_week');
   checks.nv010_oct={standard_days:Number(fullOffice[0].std),work_pay:Number(fullOffice[0].work_pay),base:Number(fullOffice[0].base)};
-  assert.ok(Number(fullOffice[0].std)>=20&&Number(fullOffice[0].std)<=23,'Calendar standard days out of range');
+  // 26 Sep–25 Oct 2026 spans 30 days with five Sundays and no paid holidays.
+  // The seeded office schedule includes Monday through Saturday.
+  assert.equal(Number(fullOffice[0].std),25,'October calendar standard days should reflect the six-day office schedule');
   // every item carries a calendar insurance-month assessment.
   assert.equal((await sql`SELECT count(*)::int AS n FROM hrp_payroll_items WHERE NOT snapshot ? 'insurance_month'`)[0].n,0);
   const clean=await request('acc1','/reports/data-reconciliation?year=2026');
@@ -164,16 +166,23 @@ try {
   // Locked period: direct SQL insert without an approved adjustment is still refused.
   await assert.rejects(sql`INSERT INTO hrp_attendance(employee_id,work_date,locked,extra) VALUES (${lostEmp},${jan.start}::date,true,'{}'::jsonb)`,{code:'P0001'});
   // API flow: HR request -> self-approval refused -> director approves -> applied once.
-  const sat=(await sql`SELECT d::date::text AS d FROM generate_series('2026-10-03'::date,'2026-10-25'::date,'1 day') d WHERE extract(dow FROM d)=6 LIMIT 1`)[0].d;
+  const [missingOfficeDay]=await sql`SELECT d::date::text AS d
+    FROM generate_series('2026-09-26'::date,'2026-10-25'::date,'1 day') d
+    WHERE extract(dow FROM d)=0 AND NOT EXISTS (
+      SELECT 1 FROM hrp_attendance a JOIN hrp_employees e ON e.id=a.employee_id
+      WHERE e.code='NV010' AND a.work_date=d::date
+    ) ORDER BY d LIMIT 1`;
+  assert.ok(missingOfficeDay,'Fixture needs one attendance gap in October');
+  const adjustmentDay=missingOfficeDay.d;
   const octPeriod=(await sql`SELECT id FROM hrp_periods WHERE year=2026 AND month=10`)[0].id;
   const reqBad=await request('hr1',`/attendance/periods/${octPeriod}/adjustments`,'POST',{reason:'x',rows:[]});assert.equal(reqBad.status,422);
-  const req=await request('hr1',`/attendance/periods/${octPeriod}/adjustments`,'POST',{reason:'Bổ sung công làm thứ Bảy theo biên bản',evidence_ref:'BB-QA-01',rows:[{employee_code:'NV010',work_date:sat,shift:'HC',check_in:'08:00',check_out:'17:30'}]});
+  const req=await request('hr1',`/attendance/periods/${octPeriod}/adjustments`,'POST',{reason:'Bổ sung công làm ngày nghỉ theo biên bản',evidence_ref:'BB-QA-01',rows:[{employee_code:'NV010',work_date:adjustmentDay,shift:'HC',check_in:'08:00',check_out:'17:30'}]});
   assert.equal(req.status,200,JSON.stringify(req.data));
   assert.equal((await request('hr1',`/attendance/adjustments/${req.data.id}/decision`,'POST',{approve:true})).status,403);
   assert.equal((await request('acc1',`/attendance/adjustments/${req.data.id}/decision`,'POST',{approve:true})).status,403);
   const dec=await request('ceo1',`/attendance/adjustments/${req.data.id}/decision`,'POST',{approve:true});assert.equal(dec.status,200,JSON.stringify(dec.data));assert.equal(dec.data.inserted,1);
   assert.equal((await request('ceo1',`/attendance/adjustments/${req.data.id}/decision`,'POST',{approve:true})).status,409);
-  assert.equal((await sql`SELECT count(*)::int AS n FROM hrp_attendance WHERE work_date=${sat}::date AND employee_id=(SELECT id FROM hrp_employees WHERE code='NV010') AND locked`)[0].n,1);
+  assert.equal((await sql`SELECT count(*)::int AS n FROM hrp_attendance WHERE work_date=${adjustmentDay}::date AND employee_id=(SELECT id FROM hrp_employees WHERE code='NV010') AND locked`)[0].n,1);
   // period opening is idempotent and does not create attendance.
   const attBefore=(await sql`SELECT count(*)::int AS n FROM hrp_attendance`)[0].n;
   const open1=await request('hr1','/attendance/periods/open','POST',{});const open2=await request('hr1','/attendance/periods/open','POST',{});

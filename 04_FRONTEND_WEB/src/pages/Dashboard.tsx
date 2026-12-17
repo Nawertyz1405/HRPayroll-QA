@@ -54,7 +54,7 @@ export default function Dashboard() {
     {title:"Thông tin cá nhân",value:"Avatar",to:"/profile",tone:"green"}
   ];
   else if (personal) tiles = [
-    {title:"Hồ sơ của tôi",value:user!.full_name,to:"/profile"},
+    {title:"Hồ sơ của tôi",value:(user!.role === "dept_head" ? (user!.position || user!.full_name) : user!.full_name),to:"/profile"},
     {title:"Bảng công cá nhân",value:"Xem chi tiết",to:"/attendance",tone:"green"},
     {title:role==="worker"?"Lịch ca của tôi":"Lịch làm việc",value:role==="worker"?"3 ca · 4 kíp":"08:00–17:30",to:"/shifts",tone:"orange"},
     {title:"Phiếu lương của tôi",value:"Bảo mật PIN",to:"/payroll",tone:"violet"}
@@ -116,7 +116,7 @@ export default function Dashboard() {
     {to:"/payroll",title:"Xem e-Payslip",icon:LockKeyhole}
   ];
   return <div className="space-y-6">
-    <div className="dashboard-hero flex flex-wrap items-center gap-5 overflow-hidden rounded-3xl p-6 text-white md:p-8"><Avatar name={user!.full_name} src={user!.avatar_url} size="lg"/><div className="min-w-0 flex-1"><p className="text-xs font-bold uppercase tracking-[.2em] text-blue-200">{user!.role_label}</p><h1 className="mt-2 text-2xl font-extrabold md:text-3xl">Xin chào, {user!.full_name}</h1></div><Link to="/profile" className="rounded-xl border border-white/30 bg-white/10 px-4 py-2 text-sm font-semibold text-white hover:bg-white/20">Hồ sơ cá nhân</Link></div>
+    <div className="dashboard-hero flex flex-wrap items-center gap-5 overflow-hidden rounded-3xl p-6 text-white md:p-8"><Avatar name={(user!.role === "dept_head" ? (user!.position || user!.full_name) : user!.full_name)} src={user!.avatar_url} size="lg"/><div className="min-w-0 flex-1"><p className="text-xs font-bold uppercase tracking-[.2em] text-blue-200">{(user!.position || user!.role_label)}</p><h1 className="mt-2 text-2xl font-extrabold md:text-3xl">Xin chào, {(user!.role === "dept_head" ? (user!.position || user!.full_name) : user!.full_name)}</h1></div><Link to="/profile" className="rounded-xl border border-white/30 bg-white/10 px-4 py-2 text-sm font-semibold text-white hover:bg-white/20">Hồ sơ cá nhân</Link></div>
     {personal&&<Card title="Chuyên cần của tôi"><PersonalAttendanceSummary/></Card>}
     {!isAdmin&&!personal&&<div className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-sm">
       <label className="flex flex-col gap-1"><span className="text-xs font-semibold text-slate-500">Kỳ công (tháng)</span><input aria-label="Kỳ báo cáo" type="month" className="input" value={periodSel} onChange={e=>setPeriodSel(e.target.value)}/></label>
@@ -144,7 +144,7 @@ export default function Dashboard() {
         {notes.data?.slice(0,3).map((n:any)=><div key={n.id} className="flex gap-2 border-b border-slate-100 pb-3"><BellRing size={17} className="shrink-0 text-blue-600"/><div><strong className="block text-slate-800">{n.title}</strong><span>{n.body}</span></div></div>)}
       </div></Card>}
       {!isAdmin&&!personal&&<>
-        {data?.daily?.length>0&&<Card title="Theo dõi chấm công theo ngày"><div className="h-[240px]"><ResponsiveContainer width="100%" height="100%"><BarChart data={data.daily.slice(-14).map((r:any)=>({...r,display:r.date.slice(5)}))}><CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="display" fontSize={11}/><YAxis fontSize={11}/><Tooltip/><Bar dataKey="on_time" name="Đúng giờ" stackId="a" fill="#2563eb"/><Bar dataKey="late" name="Đi muộn" stackId="a" fill="#f59e0b"/><Bar dataKey="absent" name="Vắng" stackId="a" fill="#ef4444"/></BarChart></ResponsiveContainer></div></Card>}
+        {data?.daily?.length>0&&<Card title="Theo dõi chấm công theo ngày"><div className="h-[240px]"><ResponsiveContainer width="100%" height="100%"><BarChart data={data.daily.slice(-14).map((r:any)=>({...r,display:r.date.slice(5)}))}><CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="display" fontSize={11}/><YAxis fontSize={11}/><Tooltip/><Bar dataKey="on_time" name="Đúng giờ" stackId="a" fill="#2a6e4f"/><Bar dataKey="late" name="Đi muộn" stackId="a" fill="#f59e0b"/><Bar dataKey="absent" name="Vắng" stackId="a" fill="#ef4444"/></BarChart></ResponsiveContainer></div></Card>}
       </>}
     </>}
   </div>;

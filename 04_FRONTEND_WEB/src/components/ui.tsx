@@ -71,7 +71,7 @@ export const Table = ({ head, children }: { head: string[]; children: ReactNode 
 
 export const Avatar = ({ name, src, size = "sm" }: { name: string; src?: string | null; size?: "sm" | "md" | "lg" | "xl" }) => {
   const dim = {sm:"h-8 w-8 text-xs", md:"h-10 w-10 text-sm", lg:"h-12 w-12 text-base", xl:"h-24 w-24 text-2xl"}[size];
-  return <span className={`inline-grid shrink-0 overflow-hidden place-items-center rounded-full border-2 border-white bg-gradient-to-br from-blue-100 to-indigo-100 font-bold text-brand shadow-sm align-middle ${dim}`} aria-label={`Ảnh đại diện ${name}`}>
+  return <span className={`inline-grid shrink-0 overflow-hidden place-items-center rounded-full border-2 border-white bg-blue-100 font-bold text-brand shadow-sm align-middle ${dim}`} aria-label={`Ảnh đại diện ${name}`}>
     {src ? <img src={src} alt={`Ảnh ${name}`} className="h-full w-full object-cover"/> : name.trim().split(/\s+/).slice(-2).map(x=>x[0]?.toUpperCase()).join("")}
   </span>;
 };

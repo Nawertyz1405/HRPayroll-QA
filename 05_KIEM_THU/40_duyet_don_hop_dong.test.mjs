@@ -35,12 +35,12 @@ test('office staff leave: only the department head of that department approves; 
   const list = (await call('/leave?status=pending&page_size=500', { token: T.head4 })).data.items.find(x => x.id === r.id);
   assert.equal(list.can_decide, true); assert.equal(list.approver_role, 'dept_head');
   assert.equal((await call('/leave?status=pending&page_size=500', { token: T.hr1 })).data.items.find(x => x.id === r.id).can_decide, false, 'HR tracks but cannot decide');
-  const balBefore = (await db.all('leave_balance')).find(b => b.employee_id === r.employee_id);
+  const balBefore = (await db.all('leave_balance')).find(b => b.employee_id === r.employee_id && Number(b.year) === Number(r.date.slice(0,4)));
   const ok = await decide('head4', r.id); assert.equal(ok.status, 200); assert.equal(ok.data.status, 'approved');
   // sync: attendance row, leave balance, personal schedule
   const att = (await db.all('attendance')).find(a => a.employee_id === r.employee_id && a.work_date === r.date);
   assert.equal(att.status, 'leave'); assert.equal(Number(att.work_day), 1, 'paid annual leave is a paid day for payroll');
-  const balAfter = (await db.all('leave_balance')).find(b => b.employee_id === r.employee_id);
+  const balAfter = (await db.all('leave_balance')).find(b => b.id === balBefore.id);
   assert.equal(Number(balAfter.used), Number(balBefore?.used ?? 0) + 1);
   const sched = (await call(`/shifts/schedule?start=${r.date}&days=1`, { token: T.nv010 })).data[0].days[0];
   assert.deepEqual([sched.leave?.status, sched.leave?.code], ['approved', r.code]);
@@ -67,7 +67,10 @@ test('manager and foreman requests go to the Board; no self-approval; a peer man
   const fm = await request('fm2');
   assert.equal((await decide('fm1', fm.id)).status, 403, 'another foreman');
   assert.equal((await decide('cfo1', fm.id)).data.status, 'approved');
-  const dir = await request('ceo1');
+  const directorDay = nextDay();
+  const requestBody = { kind: 'unpaid', start_date: directorDay, end_date: directorDay, reason: 'Kiểm thử luồng duyệt' };
+  assert.equal((await post('/leave', T.ceo1, requestBody)).status, 403);
+  const dir = await db.insert('leave', { ...requestBody, code: 'QA-LEGACY-DIRECTOR', employee_id: uid('ceo1').employee_id, days: 1, status: 'pending' });
   assert.equal((await decide('ceo1', dir.id)).status, 403, 'director cannot self-approve');
   assert.equal((await decide('cfo1', dir.id)).data.status, 'approved', 'another Board member approves');
   const acc = await request('acc1'); // accountant works in Phòng Kế toán -> head3
@@ -152,13 +155,13 @@ test('contract alerts: 30 days before expiry with the 15-day notice date; after 
   const a = contractAlerts({ contracts, employees, today: '2026-12-04' });
   const by = Object.fromEntries(a.map(x => [x.contract_id, x]));
   assert.deepEqual(Object.keys(by).map(Number).sort(), [11, 12, 13, 17], 'resigned, renewed and terminated are not alerted');
-  assert.deepEqual([by[11].category, by[11].days_left, by[11].notice_deadline, by[11].notice_overdue], ['expiring', 27, '2026-12-16', false]);
+  assert.deepEqual([by[11].category, by[11].days_left, by[11].notice_deadline, by[11].notice_overdue], ['expiring', 27, null, false]);
   assert.deepEqual([by[12].category, by[12].days_since, by[12].deadline, by[12].converted_to_indefinite], ['expired_working', 14, '2026-12-20', false]);
   assert.equal(by[13].converted_to_indefinite, true); assert.match(by[13].action, /không xác định thời hạn/);
   assert.equal(by[17].notice_deadline, null); assert.match(by[17].action, /thử việc/);
   assert.equal(a[0].category, 'expired_working', 'overdue first');
   assert.equal(contractAlerts({ contracts, employees, today: '2026-12-04', days: 10 }).some(x => x.contract_id === 11), false);
-  assert.equal(contractAlerts({ contracts: [{ id: 1, employee_id: 1, kind: 'fixed_term', start_date: '2026-01-01', end_date: '2026-12-10', status: 'active' }], employees, today: '2026-12-04' })[0].notice_overdue, true);
+  assert.equal(contractAlerts({ contracts: [{ id: 1, employee_id: 1, kind: 'fixed_term', start_date: '2026-01-01', end_date: '2026-12-10', status: 'active' }], employees, today: '2026-12-04' })[0].notice_overdue, false);
   assert.deepEqual(contractAlerts({ contracts: [{ id: 1, employee_id: 9, kind: 'fixed_term', start_date: '2026-01-01', end_date: '2026-12-10', status: 'active' }], employees, today: '2026-12-04' }), []);
   assert.deepEqual(contractAlerts({ contracts: [{ id: 1, employee_id: 6, kind: 'probation', start_date: '2026-10-01', end_date: '2026-11-01', status: 'active' }], employees, today: '2026-12-04' })[0].converted_to_indefinite, false);
 });

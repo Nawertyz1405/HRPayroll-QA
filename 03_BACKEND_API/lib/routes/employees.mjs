@@ -4,10 +4,13 @@ import { periodKeyOf, annualLeaveEntitlement } from '../periods.mjs';
 import { standardDaysFor } from '../calculations/work-calendar.mjs';
 import { selectEffectivePolicy } from '../payroll.mjs';
 import { isCalendarDate } from '../validation/date.mjs';
-import { contractAlerts } from '../validation/contract.mjs';
+import handleContracts from './contracts.mjs';
+import { contractAlerts, contractLastDate } from '../validation/contract.mjs';
 import { settlementEstimate } from '../calculations/settlement.mjs';
 import { determineResidency } from '../calculations/pit-finalization.mjs';
 import { page, is, match, addDays, str, enrich, visible, recordAvatar, makeAudit } from '../http-helpers.mjs';
+
+function effectiveProfile(e,contracts){const c=contracts.filter(c=>c.employee_id===e.id&&c.start_date<=today()&&(c.status!=='terminated'||c.terminated_on)&&(!contractLastDate(c)||contractLastDate(c)>=today())).sort((a,b)=>b.start_date.localeCompare(a.start_date))[0];if(!c)return e;return {...e,work_type:c.work_type??e.work_type,base_salary:(c.pay_unit??'month')==='month'?Number(c.salary):e.base_salary,position:e.position==='Thực tập sinh'&&!['internship','probation'].includes(c.kind)?(e.block==='production'?'Công nhân':'Nhân viên'):e.position};}
 
 export default async function handle(ctx) {
  const { path, method, params, body, user, role, emps, deps, scope, emap, dmap }=ctx;
@@ -25,7 +28,7 @@ export default async function handle(ctx) {
     (!params.get('department_id')||is(e.department_id,params.get('department_id')))&&(!params.get('q')||match(`${e.code} ${e.full_name} ${e.email||''}`,params.get('q'))));
   const stats={total:scope.length,office:scope.filter(e=>e.block==='office').length,production:scope.filter(e=>e.block==='production').length,
    active:scope.filter(e=>['active','pending_resignation'].includes(employmentStatus(e))).length,resigned:scope.filter(e=>employmentStatus(e)==='resigned').length,part_time:scope.filter(e=>e.work_type==='part_time').length};
-  const paged=page(records,params);return {...paged,stats,items:paged.items.map(e=>enrich(e,user,deps))};
+  const contracts=await all('contracts');const paged=page(records,params);return {...paged,stats,items:paged.items.map(e=>enrich(effectiveProfile(e,contracts),user,deps))};
  }
  if(path==='/employees'&&method==='POST'){
   requireRole(user,'employee.manage');if(emps.some(e=>e.code===str(body.code)))fail(409,'Mã nhân viên đã tồn tại');
@@ -39,23 +42,28 @@ export default async function handle(ctx) {
   if(body.ot_regime!==undefined&&!['daily','weekly'].includes(body.ot_regime))fail(422,'Chế độ giờ làm phải là daily (theo ngày) hoặc weekly (theo tuần)');
   data.ot_regime=body.ot_regime??'daily';
   if(dep.block==='production'&&typeof body.production_team==='string')data.production_team=body.production_team.trim().slice(0,80)||null;
+
+  return withTransaction(async()=>{
+  if(body.kind){data.insurance_salary=body.kind!=='internship'&&body.pay_unit==='month'?Number(body.base_salary):0;data.base_salary=body.pay_unit==='month'?Number(body.base_salary):0;}
   const e=await insert('employees',{...data,code:str(body.code),full_name:str(body.full_name),department_id:dep.id,department:dep.name,block:dep.block,status:'active',avatar_url:null});
+  if(body.kind)await handleContracts({...ctx,path:'/contracts',emps:[...emps,e],body:{employee_code:e.code,kind:body.kind,start_date:e.hired_on,end_date:body.kind==='indefinite'?null:body.end_date,salary:Number(body.base_salary),pay_unit:body.pay_unit,work_type:e.work_type,minimum_wage_region:Number(body.minimum_wage_region),normal_hours:body.normal_hours?Number(body.normal_hours):undefined,official_salary:Number(body.official_salary),probation_grade:body.probation_grade}});
   const y=new Date().getFullYear(),total=annualLeaveEntitlement(e,y);
-  await insert('leave_balance',{employee_id:e.id,year:y,total,used:0,remaining:total});await makeAudit(user,'employee.create',e.code);return enrich(e,user,deps);
+  await insert('leave_balance',{employee_id:e.id,year:y,total,used:0,remaining:total});await makeAudit(user,'employee.create',e.code);return enrich(e,user,deps);});
  }
  const empMatch=path.match(/^\/employees\/(\d+)(?:\/(avatar|resign|settlement|payroll-history|transfer|history|tax-profile|work-regime|production-team))?$/);
  if(empMatch){const e=emap.get(Number(empMatch[1]));if(!e||!visible(user,emps,e.id))fail(404,'Nhân viên không tồn tại hoặc ngoài phạm vi');
+  if(method==='PUT'&&!empMatch[2]){requireRole(user,'employee.manage');const patch=Object.fromEntries(['full_name','gender','dob','phone','email'].filter(k=>body[k]!==undefined).map(k=>[k,body[k]]));if(!str(patch.full_name))fail(422,'Thiếu họ tên');if(patch.dob&&!isCalendarDate(patch.dob))fail(422,'Ngày sinh không hợp lệ');await update('employees',e.id,patch);await makeAudit(user,'employee.edit',e.code,null,{fields:Object.keys(patch)});return enrich({...e,...patch},user,deps);}
   if(method==='PUT'&&empMatch[2]==='production-team'){requireRole(user,'employee.manage');if(e.block!=='production')fail(422,'Chỉ áp dụng khối sản xuất');if(typeof body.production_team!=='string'||body.production_team.trim().length>80)fail(422,'Tên tổ không hợp lệ');const production_team=body.production_team.trim()||null;await update('employees',e.id,{production_team});await makeAudit(user,'employee.production_team',e.code,{production_team:e.production_team??null},{production_team});return {production_team};}
   if(method==='GET'&&!empMatch[2]){
     const contracts=await all('contracts');const canSalary=['hr','accountant','director'].includes(role)||user.employee_id===e.id;
-    const c=canSalary?contracts.filter(c=>c.employee_id===e.id&&c.status!=='terminated'&&c.start_date<=today()&&(!c.end_date||c.end_date>=today())).sort((a,b)=>b.start_date.localeCompare(a.start_date))[0]:null;
+    const c=canSalary?contracts.filter(c=>c.employee_id===e.id&&(c.status!=='terminated'||c.terminated_on>=today())&&c.start_date<=today()&&(!c.end_date||c.end_date>=today())).sort((a,b)=>b.start_date.localeCompare(a.start_date))[0]:null;
     // standard days follow the work calendar of the current period, not a fixed 26.
     const {year,month}=periodKeyOf(today());const period={year,month,...periodBounds(year,month)};
     const [policies,assignments,holidays]=await Promise.all([all('policies'),select('assignments',{employeeIds:[e.id],range:{field:'work_date',from:period.start,to:period.end}}),all('holidays')]);
     const config=selectEffectivePolicy(policies,'config',period.end)??{};
     let standard=null;try{standard=standardDaysFor({employee:e,contract:c,config,period,assignments,holidays:holidays.filter(h=>h.kind==='national')});}catch{standard=null;}
     const monthly=c&&(c.pay_unit??'month')==='month';
-    return {...enrich(e,user,deps),standard_days:standard?.days??null,standard_days_mode:standard?.source??'unknown',period:{year,month,start:period.start,end:period.end},
+    return {...enrich(effectiveProfile(e,contracts),user,deps),standard_days:standard?.days??null,standard_days_mode:standard?.source??'unknown',period:{year,month,start:period.start,end:period.end},
       contract:c?{...c,no:c.contract_no,start:c.start_date,end:c.end_date}:null,
       daily_rate:monthly&&standard?.days?Math.round(c.salary/standard.days):c?.pay_unit==='day'?Number(c.salary):null,
       hourly_rate:monthly&&standard?.days?Math.round(c.salary/standard.days/8):c?.pay_unit==='hour'?Number(c.salary):null};
@@ -200,15 +208,15 @@ export default async function handle(ctx) {
     requireRole(user,'employee.view');const contracts=(await all('contracts')).filter(c=>c.employee_id===e.id).sort((a,b)=>a.start_date.localeCompare(b.start_date));
     const canContract=['hr','director'].includes(role);
     return {code:e.code,hired_on:e.hired_on??null,resigned_on:e.resigned_on??null,pending_transfer:role==='hr'?e.pending_transfer??null:undefined,events:Array.isArray(e.employment_history)?e.employment_history:[],
-      contracts:canContract?contracts.map(c=>({id:c.id,contract_no:c.contract_no,kind:c.kind,start_date:c.start_date,end_date:c.end_date,status:c.status,terminated_on:c.terminated_on??null,renewal_of:c.renewal_of??null})):undefined};
+      contracts:canContract?contracts.sort((a,b)=>a.start_date.localeCompare(b.start_date)||a.id-b.id).map(c=>({id:c.id,contract_no:c.contract_no,kind:c.kind,start_date:c.start_date,end_date:c.end_date,salary:c.salary,pay_unit:c.pay_unit,status:c.status==='terminated'&&c.terminated_on>today()?(c.termination_initiated_by?'pending_termination':'active'):c.start_date>today()?'scheduled':c.status,termination_reason:c.termination_reason??null,terminated_on:c.terminated_on??null,renewal_of:c.renewal_of??null})):undefined};
   }
   if(method==='GET'&&empMatch[2]==='settlement'){
     if(!['hr','accountant','director'].includes(role))fail(403,'Chỉ HR, Kế toán, Ban Giám đốc xem quyết toán nghỉ việc');
     const on=params.get('date')??e.resigned_on??today();if(!isCalendarDate(on))fail(422,'Ngày chấm dứt không hợp lệ');
-    const reason=params.get('reason')??'resign_with_notice';
+    const reason=params.get('reason')??e.settlement_reason??'resign_with_notice';
     if(!['resign_with_notice','mutual','contract_expiry','employer_unilateral','retirement','unlawful_resign'].includes(reason))fail(422,'Lý do chấm dứt không hợp lệ');
     const [contracts,leaves]=await Promise.all([all('contracts'),all('leave')]);
-    return {employee_id:e.id,employee_code:e.code,status:e.status,...settlementEstimate({employee:e,contracts,leaves,terminationDate:on,reason})};
+    return {employee_id:e.id,employee_code:e.code,status:e.status,...settlementEstimate({employee:e,contracts,leaves,terminationDate:on,reason,config:selectEffectivePolicy(await all('policies'),'config',on)??{}})};
   }
  }
 }

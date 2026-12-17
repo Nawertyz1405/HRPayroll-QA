@@ -2,7 +2,7 @@ import { all, one, insert, update, withTransaction, lockRow } from '../db.mjs';
 import { requireRole, fail, today, periodBounds } from '../auth.mjs';
 import { periodKeyOf } from '../periods.mjs';
 import { contractRules, standardDaysGuide } from '../calculations/contract-rules.mjs';
-import { selectEffectivePolicy } from '../payroll.mjs';
+import { calculateEmployeePayroll, selectEffectivePolicy } from '../payroll.mjs';
 import { payrollPolicies2026 } from '../calculations/policies-2026.mjs';
 import { match, makeAudit, str } from '../http-helpers.mjs';
 import { isCalendarDate } from '../validation/date.mjs';
@@ -40,11 +40,62 @@ export default async function handle(ctx) {
     limits:{ot_month_hours:OT_LIMITS.month_hours,ot_year_hours:OT_LIMITS.year_hours,month_year_basis:'Điều 107 BLLĐ 2019: cộng theo tháng/năm dương lịch của ngày làm thêm; 300 giờ/năm chỉ cho ngành/trường hợp được phép (cấu hình)',day_rules:OT_LIMIT_RULES},
     notes:['Hệ số và ngưỡng thuế/bảo hiểm trong bộ dữ liệu demo chỉ là mẫu thử; không dùng tính lương pháp lý hoặc chi trả thực tế.']};
  }
+ if(path==='/policies/preview'&&method==='POST'){
+   const { kind, overrides, salary, region }=body;
+   const fields={
+     config:['ot_mult_weekday','ot_mult_weekly_off','ot_mult_holiday','night_allowance_rate','ot_limit_month_hours','ot_limit_year_hours'],
+     tax:['personal_deduction','dependent_deduction','flat_rate','flat_threshold','nonresident_rate','meal_exempt_cap','brackets'],
+     insurance:['emp_bhxh','co_bhxh','emp_bhyt','co_bhyt','emp_bhtn','co_bhtn','co_tnld','reference_salary','salary_cap'],
+   };
+   if(!Object.hasOwn(fields,kind))fail(422,'Loại cấu hình thử không hợp lệ');
+   requireRole(user,kind==='config'?'config.manage':'policy.verify');
+   if(!Number.isFinite(salary)||salary<=0||salary>1e10||![1,2,3,4].includes(region))fail(422,'Lương mẫu hoặc vùng không hợp lệ');
+   if(!overrides||typeof overrides!=='object'||Array.isArray(overrides))fail(422,'Thiếu thông số thử');
+   for(const [key,value] of Object.entries(overrides)){
+     if(!fields[kind].includes(key))fail(422,'Thông số thử không hỗ trợ');
+     if(key==='brackets'){
+       let lower=0;
+       if(!Array.isArray(value)||!value.length||value.length>50||!value.every((row,i)=>{
+         if(!Array.isArray(row)||row.length!==2||!Number.isFinite(row[1])||row[1]<0||row[1]>100)return false;
+         if(i===value.length-1)return row[0]===null;
+         if(!Number.isFinite(row[0])||row[0]<=lower)return false;
+         lower=row[0];return true;
+       }))fail(422,'Biểu thuế thử phải có mức tăng dần và kết thúc bằng bậc không giới hạn');
+     }else if(!Number.isFinite(value)||value<0||value>1e10)fail(422,'Giá trị cấu hình thử không hợp lệ');
+   }
+   const date=today();
+   const policies=await all('policies');
+   const current=Object.fromEntries(['config','tax','insurance'].map(k=>[k,selectEffectivePolicy(policies,k,date)]));
+   if(Object.values(current).some(p=>!p))fail(422,'Thiếu cấu hình hiện hành để so sánh');
+   const key=periodKeyOf(date), bounds=periodBounds(key.year,key.month);
+   const period={...bounds,year:key.year,month:key.month};
+   const sampleDays=Math.min(26,Math.round((Date.parse(period.end)-Date.parse(period.start))/86400000)+1);
+   const attendance=Array.from({length:sampleDays},(_,i)=>({
+     work_date:new Date(Date.parse(period.start+'T00:00:00Z')+i*86400000).toISOString().slice(0,10),
+     status:'present',work_day:1,worked_hours:8,regular_minutes:480,
+   }));
+   const base={employee:{id:1,base_salary:salary,insurance_salary:salary,minimum_wage_region:region,ot_regime:'daily',block:'office'},
+     period,standardDays:sampleDays,attendance,
+     contracts:[{id:1,employee_id:1,kind:"indefinite",status:"active",start_date:period.start,salary,insurance_salary:salary,minimum_wage_region:region,work_type:"full_time",pay_unit:"month"}],
+     overtime:[{work_date:period.start,status:'approved',day_type:'weekday',minutes:120,night_minutes:60},
+       {work_date:period.end,status:'approved',day_type:'holiday',minutes:120}],
+   };
+   const calculate=p=>{
+     const result=calculateEmployeePayroll({...base,config:p.config,taxPolicy:p.tax,insurancePolicy:p.insurance});
+     return {gross:result.gross,ot_pay:result.ot_pay,tax:result.tax,bhxh:result.bhxh,bhyt:result.bhyt,bhtn:result.bhtn,
+       company_bhtn:result.snapshot.company_insurance.bhtn,company_tnld:result.snapshot.company_insurance.tnld,
+       company_insurance:result.snapshot.company_insurance.total,net:result.net,warnings:result.snapshot.warnings,
+       taxable_income:result.snapshot.taxable_income,tax_calculation:result.snapshot.tax_calculation,insurance_types:result.snapshot.insurance_types,
+       tnld_rate:p.insurance.co_tnld, tnld_base:result.snapshot.insurance_types.bhxh.base};
+   };
+   return {date, before:calculate(current), after:calculate({...current,[kind]:{...current[kind],...overrides}})};
+ }
  if(path==='/policies/config'&&method==='POST'){
    requireRole(user,'config.manage');
    if(body.standard_days!==undefined&&(!Number.isFinite(Number(body.standard_days))||Number(body.standard_days)<=0||Number(body.standard_days)>31))fail(422,'Số ngày công chuẩn không hợp lệ');
    // only known configuration keys are stored (no mass assignment of is_verified, ids, ...).
-   const ALLOWED=['effective_from','standard_days','standard_days_mode','office_work_days','ot_mult_weekday','ot_mult_weekly_off','ot_mult_holiday','night_allowance_rate','grace_per_month','ot_limit_month_hours','ot_limit_year_hours','note'];
+   if(body.attendance_bonus_rule!==undefined&&!['grace','period20','each20'].includes(body.attendance_bonus_rule))fail(422,'Điều kiện chuyên cần không hợp lệ');
+   const ALLOWED=['attendance_bonus_rule','effective_from','standard_days','standard_days_mode','office_work_days','ot_mult_weekday','ot_mult_weekly_off','ot_mult_holiday','night_allowance_rate','grace_per_month','ot_limit_month_hours','ot_limit_year_hours','note'];
    const unknown=Object.keys(body).filter(k=>!ALLOWED.includes(k));if(unknown.length)fail(422,'Tham số cấu hình không hỗ trợ: '+unknown.join(', '));
    if(body.effective_from!==undefined&&!isCalendarDate(body.effective_from))fail(422,'Ngày hiệu lực không hợp lệ');
    if(body.standard_days_mode!==undefined&&!['calendar','fixed'].includes(body.standard_days_mode))fail(422,'Chế độ công chuẩn không hợp lệ');
@@ -90,6 +141,13 @@ export default async function handle(ctx) {
    requireRole(user,'policy.verify');const kind=nv[1];
    if(!isCalendarDate(body.effective_from))fail(422,'Ngày hiệu lực không hợp lệ');
    if(body.effective_to!=null&&(!isCalendarDate(body.effective_to)||body.effective_to<body.effective_from))fail(422,'Ngày hết hiệu lực không hợp lệ');
+   const policyAllowed={
+     tax:['effective_from','effective_to','version','instrument','issued_on','source_url','review_due','personal_deduction','dependent_deduction','flat_rate','flat_threshold','nonresident_rate','brackets','ot_exemption_2026','full_night_exemption','meal_exempt_cap','note'],
+     insurance:['effective_from','effective_to','version','instrument','issued_on','source_url','review_due','emp_bhxh','co_bhxh','emp_bhyt','co_bhyt','emp_bhtn','co_bhtn','co_tnld','reference_salary','salary_cap','note'],
+     minimum_wage:['effective_from','effective_to','version','instrument','issued_on','source_url','review_due','regional_rates','note']
+   };
+   const unknownPolicy=Object.keys(body).filter(k=>!policyAllowed[kind].includes(k));
+   if(unknownPolicy.length)fail(422,'Tham số chính sách không hỗ trợ: '+unknownPolicy.join(', '));
    if(!str(body.instrument)||!/^https:\/\//.test(String(body.source_url||'')))fail(422,'Cần số hiệu văn bản (instrument) và đường dẫn nguồn https');
    if(kind==='tax'&&(!Array.isArray(body.brackets)||!body.brackets.length||body.brackets.at(-1)?.[0]!==null))fail(422,'Biểu thuế phải kết thúc bằng bậc không giới hạn');
    if(kind==='minimum_wage'&&(typeof body.regional_rates!=='object'||!body.regional_rates))fail(422,'Thiếu bảng lương tối thiểu vùng');
@@ -108,6 +166,14 @@ export default async function handle(ctx) {
    const closeOn=new Date(Date.parse(body.effective_from+'T00:00:00Z')-86400000).toISOString().slice(0,10);
    for(const p of previous)await update('policies',p.id,{effective_to:closeOn});
    const {id:_i,is_verified:_v,verified_by:_b,verification:_x,verification_history:_h,...data}=body;
+   if(kind==='insurance'){
+     // An older rate-only version may already be missing both caps.
+     const capSource=policies.filter(p=>p.effective_from<body.effective_from&&
+       (Object.keys(p.regional_bhtn_caps??{}).length||p.salary_cap_bhtn!=null))
+       .sort((a,b)=>b.effective_from.localeCompare(a.effective_from))[0];
+     if(capSource?.regional_bhtn_caps!=null)data.regional_bhtn_caps=capSource.regional_bhtn_caps;
+     if(capSource?.salary_cap_bhtn!=null)data.salary_cap_bhtn=capSource.salary_cap_bhtn;
+   }
    const created=await insert('policies',{...data,kind,version:Math.max(0,...policies.map(p=>Number(p.version||0)))+1,is_verified:false,
      verification:{status:'unverified',verified_by:null,verified_at:null,legal_basis:null},created_by:user.id});
    await makeAudit(user,'policy.version',created.id,{previous:before},{id:created.id,kind,effective_from:created.effective_from,effective_to:created.effective_to??null});

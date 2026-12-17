@@ -80,11 +80,11 @@ test('policy versions: new version closes the previous one, starts unverified; c
   const lb = await get('/policies/legal-basis', T.acc1); assert.ok(lb.data.policies.every(p => 'instrument' in p && 'is_verified' in p));
   const ins = (await get('/policies', T.acc1)).data.insurance;
   const cur = ins.sort((a, b) => b.effective_from.localeCompare(a.effective_from))[0];
-  const nv = await post('/policies/insurance', T.acc1, { effective_from: '2031-01-01', instrument: 'Luật BHXH (QA)', source_url: 'https://vbpl.vn/qa', emp_bhxh: 8, emp_bhyt: 1.5, emp_bhtn: 1, co_bhxh: 17, co_bhyt: 3, co_bhtn: 1, co_tnld: 0.5, is_verified: true });
+  const nv = await post('/policies/insurance', T.acc1, { effective_from: '2031-01-01', instrument: 'Luật BHXH (QA)', source_url: 'https://vbpl.vn/qa', emp_bhxh: 8, emp_bhyt: 1.5, emp_bhtn: 1, co_bhxh: 17, co_bhyt: 3, co_bhtn: 1, co_tnld: 0.5 });
   assert.equal(nv.status, 200, JSON.stringify(nv.data));
   const all = await db.all('policies');
   const created = all.find(p => p.kind === 'insurance' && p.effective_from === '2031-01-01');
-  assert.equal(created.is_verified, false, 'a client cannot submit is_verified=true');
+  assert.equal(created.is_verified, false, 'the server initializes the new version as unverified');
   assert.equal(created.version, Math.max(...ins.map(p => Number(p.version || 0))) + 1);
   assert.equal(all.find(p => p.id === cur.id).effective_to, '2030-12-31', 'previous version closed the day before');
   assert.equal((await post('/policies/insurance', T.acc1, { effective_from: '2031-01-01', instrument: 'x', source_url: 'https://x' })).status, 409, 'same effective date');

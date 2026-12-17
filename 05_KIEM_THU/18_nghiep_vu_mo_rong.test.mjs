@@ -1,3 +1,4 @@
+import {addOTContract} from './lib/ot-fixture.mjs';
 //  API tests: draft-run missing lines, income without attendance, locked-period backfill for
 // roster/OT/shift changes, holiday decisions, shifts and production. Runs on the in-memory mock;
 // with HRP_REAL_DB=1 (07_csdl_postgresql_that) it runs on a disposable PostgreSQL.
@@ -137,13 +138,17 @@ test('#20 production orders and OT plans: validation, scope, no mass assignment,
   assert.equal((await post('/production-orders', T.fm1, { code: 'QA-PO-2', work_date: orderDay, department_id: sx.department_id })).status, 403);
   assert.equal((await post('/production-orders', T.fm2, { code: 'QA-PO-3', work_date: 'bad' })).status, 422);
   assert.equal((await post('/overtime-assignments', T.fm2, { employee_codes: ['SX010'], work_date: orderDay, hours: 0 })).status, 422);
-  assert.equal((await post('/overtime-assignments', T.fm2, { employee_codes: ['SX010'], work_date: addDays(prev.start, 2), hours: 2 })).status, 409, 'locked period');
-  const request = { employee_codes: ['SX010'], work_date: orderDay, start_time: '22:00', end_time: '02:00', production_order_code: order.data.code, status: 'approved' };
+  assert.equal((await post('/overtime-assignments', T.fm2, { employee_codes: ['SX010'], work_date: addDays(prev.start, 2), start_time: '18:00', end_time: '20:00', reason: 'Tăng ca theo kế hoạch' })).status, 409, 'locked period');
+  const request = { employee_codes: ['SX010'], work_date: orderDay, start_time: '22:00', end_time: '02:00', production_order_code: order.data.code, status: 'approved', reason: 'Tăng ca theo kế hoạch' };
   assert.equal((await post('/overtime-assignments', T.fm2, { ...request, end_time: '22:00' })).status, 422);
   assert.equal((await post('/overtime-assignments', T.fm2, { ...request, work_date: addDays(orderDay, 1) })).status, 422);
   assert.equal((await post('/overtime-assignments', T.fm2, {...request, employee_codes:['SX010','NV010']})).status,403,'mixed scope rejected atomically');
+  const absent = await post('/overtime-assignments', T.fm2, request);
+  assert.equal(absent.data.created, 0);
+  assert.match(absent.data.skipped.join(), /không có hợp đồng hiệu lực/);
+  await addOTContract(db, sx);
   const plans = await Promise.all([post('/overtime-assignments', T.fm2, request),post('/overtime-assignments', T.fm2, request)]);
-  assert.deepEqual(plans.map(p=>p.status), [200,200]);
+  assert.deepEqual(plans.map(p=>p.status), [200,200], JSON.stringify(plans.map(p=>p.data)));
   const plan=plans.find(p=>p.data.created===1);
   assert.ok(plan, 'one record for SX010; NV010 is out of scope');
   assert.equal(plans.find(p=>p.data.created===0).data.skipped.length, 1);

@@ -7,7 +7,7 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hrp-db-'));
 fs.writeFileSync(path.join(dir,'schema.mjs'),fs.readFileSync('03_BACKEND_API/lib/schema.mjs','utf8'));
-fs.writeFileSync(path.join(dir,'db.mjs'),fs.readFileSync('03_BACKEND_API/lib/db.mjs','utf8').replace("const postgres = require('postgres');", "").replace("let client;", "import postgres from './mock.mjs';\nlet client;"));
+fs.writeFileSync(path.join(dir,'db.mjs'),fs.readFileSync('03_BACKEND_API/lib/db.mjs','utf8').replace("import postgres from 'postgres';", "import postgres from './mock.mjs';"));
 fs.writeFileSync(path.join(dir,'mock.mjs'),`
 export default function postgres(uri,opts){
  if(!uri.includes('localhost:6543')||opts.prepare!==false||opts.ssl!=='require') throw Error('Unsafe connection config');

@@ -38,3 +38,9 @@ srs-audit-results.json
 # Du lieu local cua npm start (chi demo)
 .du-lieu-local/
 coverage/
+
+# Local Netlify folder
+.netlify
+
+# Local Worker runtime databases, locks and traces
+.wrangler/

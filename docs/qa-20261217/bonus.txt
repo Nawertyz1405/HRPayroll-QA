@@ -1,0 +1,23 @@
+✔ configuration HTTP permissions, validation, inheritance and versioning (19.534779ms)
+✔ effective company OT limit blocks assignment below statutory maximum (116.111871ms)
+✔ 200 demo profiles: deterministic attendance, cutoff, stored days and explanation match payroll rule (439.067653ms)
+✔ preview is read-only, assignment visible to employee and not to other employee (150.237371ms)
+✔ đủ 26 công, không đi muộn → 500.000đ (23.121693ms)
+✔ đủ công nhưng 1 ngày trễ 6 phút → không có thưởng chuyên cần (1.311612ms)
+✔ trễ 1–5 phút trong 3 lần ân hạn → vẫn được thưởng (1.992537ms)
+✔ lần ân hạn thứ 4 trong tháng tính là đi muộn → mất thưởng (1.733981ms)
+✔ thiếu công (25/26) → không có thưởng chuyên cần (0.706182ms)
+✔ thưởng khác do HR/Kế toán nhập được cộng thêm (4.638578ms)
+✔ mức thưởng chỉnh được bằng cấu hình attendance_bonus_amount (3.341918ms)
+✔ phiếu lương tách dòng: thưởng chuyên cần và thưởng khác (đối soát chỉ so khoản nhập tay) (2.729755ms)
+✔ Thưởng theo tổng phút cả kỳ và từng lần độc lập với số ngày muộn (4.663955ms)
+✔ Kỳ 26–25: ân hạn theo tháng, tổng 20 phút tính trên cả kỳ (4.01998ms)
+✔ Tắt thưởng chuyên cần bằng số 0 vẫn giữ thưởng nhập tay (0.896455ms)
+ℹ tests 15
+ℹ suites 0
+ℹ pass 15
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1383.197333

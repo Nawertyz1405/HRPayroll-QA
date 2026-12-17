@@ -1,3 +1,4 @@
+import {addOTContract} from './lib/ot-fixture.mjs';
 // Boundary and negative cases for contracts, production OT assignment, leave decisions/delegations, work calendar and
 // attendance review. Each assertion checks a business outcome.
 import test from 'node:test';
@@ -44,10 +45,10 @@ test('production: order dates, order of another workshop, OT outside the order w
   assert.equal(o.status, 200); assert.equal(o.data.end_date, addDays(d, 2));
   const other = await post('/production-orders', T.fm2, { code: 'LSX-B2', work_date: d });
   const emps = (await call('/employees?page_size=200', { token: T.fm1 })).data.items.filter(e => e.block === 'production' && e.code !== 'SX001');
-  const codes = [emps[0].code];
-  assert.equal((await post('/overtime-assignments', T.fm1, { work_date: d, start_time: '15:00', end_time: '16:00', employee_codes: codes, production_order_code: 'LSX-B2' })).status, 422, 'order of another workshop');
-  assert.equal((await post('/overtime-assignments', T.fm1, { work_date: addDays(d, 5), start_time: '15:00', end_time: '16:00', employee_codes: codes, production_order_code: 'LSX-B1' })).status, 422, 'outside order window');
-  const ok = await post('/overtime-assignments', T.fm1, { work_date: addDays(d, 1), start_time: '15:00', end_time: '16:00', employee_codes: codes, production_order_id: o.data.id });
+  const codes = [emps[0].code]; await addOTContract(db,emps[0]);
+  assert.equal((await post('/overtime-assignments', T.fm1, { work_date: d, start_time: '15:00', end_time: '16:00', employee_codes: codes, production_order_code: 'LSX-B2', reason: 'Tăng ca theo kế hoạch' })).status, 422, 'order of another workshop');
+  assert.equal((await post('/overtime-assignments', T.fm1, { work_date: addDays(d, 5), start_time: '15:00', end_time: '16:00', employee_codes: codes, production_order_code: 'LSX-B1', reason: 'Tăng ca theo kế hoạch' })).status, 422, 'outside order window');
+  const ok = await post('/overtime-assignments', T.fm1, { work_date: addDays(d, 1), start_time: '15:00', end_time: '16:00', employee_codes: codes, production_order_id: o.data.id, reason: 'Tăng ca theo kế hoạch' });
   assert.equal(ok.status, 200, JSON.stringify(ok.data)); assert.equal(ok.data.created, 1);
   assert.ok(other.status === 200);
 });
@@ -132,6 +133,10 @@ test('more boundaries: guide with Sunday week and string holidays, resigned empl
   assert.equal((await call('/shifts/change-requests', { token: T.sx010 })).status, 200);
   assert.equal((await post('/shifts/rotation', T.fm2, { days: 1 })).status, 200, 'rotation from today when no start is given');
   // two delegations: revoking one keeps the other
+  const existing = (await db.all('users')).find(u => u.username==='head1').approval_delegations ?? [];
+  for(const entry of existing.filter(x=>!x.revoked_at)) {
+    assert.equal((await post('/leave/delegations/'+entry.id+'/revoke', T.head1)).status,200);
+  }
   const s1 = addDays(today, 40), s2 = addDays(today, 50);
   const d1 = await post('/leave/delegations', T.head1, { to_username: 'ceo1', start_date: s1, end_date: addDays(s1, 2), reason: 'Công tác 1' });
   const d2 = await post('/leave/delegations', T.head1, { to_username: 'cfo1', start_date: s2, end_date: addDays(s2, 2), reason: 'Công tác 2' });
@@ -144,6 +149,8 @@ test('production OT assignment on a public holiday and for a part-time worker', 
   const d = nextDow(addDays(today, 60), 2);
   await db.insert('holidays', { day: d, name: 'Ngày lễ kiểm thử', kind: 'national' });
   const emps = (await call('/employees?page_size=200', { token: T.fm2 })).data.items.filter(e => e.block === 'production' && !['SX002'].includes(e.code));
+  await addOTContract(db,emps[1]);
+  await addOTContract(db,emps[2]);
   const r = await post('/overtime-assignments', T.fm2, { work_date: d, start_time: '07:00', end_time: '09:00', employee_codes: [emps[1].code], reason: 'Đơn gấp' });
   assert.equal(r.status, 200, JSON.stringify(r.data)); assert.equal(r.data.created, 1);
   const pt = (await db.all('employees')).find(e => e.code === emps[2].code);

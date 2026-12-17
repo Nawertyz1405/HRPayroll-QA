@@ -15,7 +15,7 @@ const row=calculateEmployeePayroll({employee:e,period:{year:2026,month:11,end:'2
   taxPolicy:{personal_deduction:11000000,dependent_deduction:4400000,brackets}});
 assert.equal(row.work_pay,26000000);
 assert.equal(row.ot_pay,187500);
-assert.equal(row.bonus,1000000);
+assert.equal(row.bonus,1500000,'500.000 chuyên cần (đủ 26 công, không đi muộn) + 1.000.000 thưởng nhập thêm');assert.equal(row.snapshot.attendance_bonus,500000);
 assert.equal(row.bhxh,800000);assert.equal(row.bhyt,150000);assert.equal(row.bhtn,100000);
 assert.ok(row.tax>0);assert.ok(row.net>0);assert.ok(row.snapshot.demo_estimate);
 assert.ok(row.gross-row.total_deduction===row.net);

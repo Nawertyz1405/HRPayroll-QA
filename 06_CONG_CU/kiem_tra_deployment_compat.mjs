@@ -1,0 +1,12 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const must=[['netlify.toml',fs.existsSync(path.join(root,'netlify.toml'))],['frontend package lock',fs.existsSync(path.join(root,'04_FRONTEND_WEB/package-lock.json'))],['root package lock',fs.existsSync(path.join(root,'package-lock.json'))],['API function',fs.existsSync(path.join(root,'03_BACKEND_API/api.mjs'))],['Vite output config',fs.existsSync(path.join(root,'04_FRONTEND_WEB/vite.config.ts'))]];
+const toml=fs.readFileSync(path.join(root,'netlify.toml'),'utf8');
+must.push(['API redirect with /api root',toml.includes('from = "/api"')&&toml.includes('to = "/.netlify/functions/api"')]);
+must.push(['API wildcard redirect',toml.includes('from = "/api/*"')&&toml.includes('to = "/.netlify/functions/api/:splat"')]);
+must.push(['Node 22 runtime',toml.includes('NODE_VERSION = "22"')]);
+must.push(['Frontend build runs in frontend directory',toml.includes('npm run build --prefix 04_FRONTEND_WEB')]);
+for(const [name,ok] of must)console.log(`${ok?'PASS':'FAIL'} | ${name}`);
+process.exit(must.every(([,ok])=>ok)?0:1);

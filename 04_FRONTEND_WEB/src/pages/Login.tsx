@@ -27,11 +27,6 @@ export default function Login() {
   return (
     <main className="login-shell">
       {/* Decorative background only; no icon/logo/check symbol beside the wordmark. */}
-      <svg className="login-waves" viewBox="0 0 1600 300" preserveAspectRatio="none" aria-hidden="true">
-        <path d="M0 30 C270 90 380 282 760 238 C1030 207 1330 105 1600 118 L1600 300 L0 300 Z" fill="#64c6ff" opacity=".45" />
-        <path d="M0 108 C310 74 440 304 805 272 C1075 248 1270 185 1600 180 L1600 300 L0 300 Z" fill="#009bf1" opacity=".38" />
-        <path d="M0 168 C245 70 425 322 770 293 C1130 267 1360 198 1600 210 L1600 300 L0 300 Z" fill="#bbecff" opacity=".39" />
-      </svg>
 
       <section className="login-brand" aria-label="Giới thiệu HRPayroll">
         <div className="login-brand-content">

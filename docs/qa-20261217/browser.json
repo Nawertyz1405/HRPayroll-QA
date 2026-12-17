@@ -1,0 +1,77 @@
+[
+  {
+    "username": "admin",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "username": "ceo1",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "username": "cfo1",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "username": "hr1",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "username": "acc1",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "username": "head1",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "username": "fm1",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "username": "nv010",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "username": "sx010",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "username": "hr2",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "username": "acc2",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "username": "head2",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "username": "head3",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "username": "head4",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "username": "fm2",
+    "status": "PASS",
+    "detail": ""
+  }
+]

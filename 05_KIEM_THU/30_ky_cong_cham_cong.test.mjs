@@ -61,6 +61,38 @@ test('attendance browse: period/month/day/range/kind filters, summary variants, 
   assert.ok(sxId > 0);
 });
 
+test('attendance list keeps demo grace and approved explanations across a 26–25 period', async () => {
+  const employee = (await db.all('employees')).find(e => e.code === 'NV010');
+  await db.insert('periods', { year: 2029, month: 9, start: '2029-08-26', end: '2029-09-25', status: 'open', confirmed_departments: [] });
+  for (const [day, late] of [[1, 5], [2, 5], [3, 5], [26, 5], [27, 95]]) {
+    await db.insert('attendance', {
+      employee_id: employee.id, work_date: `2029-08-${String(day).padStart(2, '0')}`, shift: 'HC',
+      check_in: '08:05', check_out: '17:30', status: 'late', late_minutes: late,
+      work_day: 1, standard_minutes: 480,
+    });
+  }
+  await db.insert('leave', { code: 'QA-LATE-APPROVED', employee_id: employee.id, kind: 'explanation',
+    status: 'approved', start_date: '2029-08-27', end_date: '2029-08-27', days: 1, reason: 'QA' });
+  for (const selection of ['month=2029-08', 'period=2029-09']) {
+    const base = `/attendance?${selection}&q=NV010&department_id=${employee.department_id}&page_size=2`;
+    const result = await get(base, T.hr1);
+    assert.equal(result.status, 200, JSON.stringify(result.data));
+    assert.equal(result.data.items.length, 2);
+    assert.deepEqual(result.data.items.map(a=>[a.work_date, a.work_day, a.late_penalty]),
+      [['2029-08-27', 1, 0], ['2029-08-26', 1, 30000]]);
+    const empty = await get(base.replace('q=NV010', 'q=QA_NO_SUCH_EMPLOYEE'), T.hr1);
+    assert.deepEqual(empty.data, { total: 0, items: [] });
+  }
+});
+
+test('Netlify API answers CORS preflight without a response body', async () => {
+  const response = await call('/attendance', { method: 'OPTIONS' });
+  assert.equal(response.status, 204);
+  assert.equal(response.text, '');
+  assert.match(response.headers.get('access-control-allow-headers'), /Authorization/i);
+  assert.match(response.headers.get('access-control-allow-headers'), /X-Payslip-PIN/i);
+});
+
 test('employee pay basis by pay unit; salary hidden from other roles', async () => {
   const emps = await db.all('employees'); const id = c => emps.find(e => e.code === c).id;
   const start = addDays(today, -10), end = addDays(today, 200);

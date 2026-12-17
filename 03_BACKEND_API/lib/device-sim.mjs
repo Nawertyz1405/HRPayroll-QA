@@ -10,12 +10,13 @@ export const SIM_DEVICES=[
  {id:'SIM-GATE-01',location:'Cổng xưởng sản xuất',methods:['face','fingerprint'],simulated:true}
 ];
 
+const demoDefaults=()=>simulationEnabled()&&process.env.HRPAYROLL_ENVIRONMENT==='demo';
 function parseSites(){
- const raw=process.env.HRPAYROLL_GPS_SITES;if(!raw)return [];
+ const raw=process.env.HRPAYROLL_GPS_SITES??(demoDefaults()?JSON.stringify([{name:'Van phong HCM (demo)',lat:10.7769,lng:106.7009,radius_m:150}]):'');if(!raw)return [];
  let sites;try{sites=JSON.parse(raw)}catch{return []}
  return (Array.isArray(sites)?sites:[]).filter(s=>Number.isFinite(s?.lat)&&Number.isFinite(s?.lng)&&Number.isFinite(s?.radius_m)&&s.radius_m>0);
 }
-const trustedWifi=()=>String(process.env.HRPAYROLL_TRUSTED_WIFI||'').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean);
+const trustedWifi=()=>String(process.env.HRPAYROLL_TRUSTED_WIFI??(demoDefaults()?'aa:bb:cc:dd:ee:01,aa:bb:cc:dd:ee:02':'')).split(',').map(x=>x.trim().toLowerCase()).filter(Boolean);
 export const gpsConfigured=()=>simulationEnabled()&&parseSites().length>0&&trustedWifi().length>0;
 
 export function distanceMeters(a,b){

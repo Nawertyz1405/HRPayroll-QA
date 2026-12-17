@@ -13,7 +13,7 @@ Tệp SQL duy nhất cần chạy là `02_CO_SO_DU_LIEU/install.sql`. Tệp này
 **Trường hợp A — Database MỚI (trống).**
 1. Supabase > SQL Editor > New query, dán toàn bộ `02_CO_SO_DU_LIEU/install.sql` > **Run**.
 2. Chạy `02_CO_SO_DU_LIEU/checks/check_schema.sql` (chỉ đọc).
-3. Sau khi triển khai Functions (bước 6), mở `/api/health`: phải trả HTTP 200, `schema_ready: true`, `schema_version: 005-regular-run-index`, `missing: []`.
+3. Sau khi triển khai Functions (bước 6), mở `/api/health`: phải trả HTTP 200, `schema_ready: true`, `schema_version: 006-production-team`, `missing: []`.
 4. Khởi tạo dữ liệu (bước 5). Dữ liệu khởi tạo bắt đầu từ **01/07/2026**: kỳ công đầu là 01/07–25/07/2026, kỳ sau 26/07–25/08/2026 và tiếp tục theo quy tắc 26–25.
 
 **Trường hợp B — Database ĐANG CÓ DỮ LIỆU (cập nhật mã nguồn mới).**
@@ -96,7 +96,7 @@ Có thể chạy `2_TRIEN_KHAI_NETLIFY.bat` sau khi `netlify link` và ENV đã 
 
 ## Bước 7 — Kiểm tra đường link hoạt động
 
-Mở `https://TEN-SITE.netlify.app/api/health`. Kết quả mong đợi: HTTP 200, `status: ok`, `mode: relational`, `schema_ready: true`, `schema_version: 005-regular-run-index`, `missing: []`. HTTP 503 `schema_not_ready` nghĩa là database chưa chạy đủ `install.sql` (xem danh sách `missing`). Nếu lỗi, mở **Netlify → Logs → Functions → api**, kiểm tra `SUPABASE_DATABASE_URL`, SQL và trạng thái deploy.
+Mở `https://TEN-SITE.netlify.app/api/health`. Kết quả mong đợi: HTTP 200, `status: ok`, `mode: relational`, `schema_ready: true`, `schema_version: 006-production-team`, `missing: []`. HTTP 503 `schema_not_ready` nghĩa là database chưa chạy đủ `install.sql` (xem danh sách `missing`). Nếu lỗi, mở **Netlify → Logs → Functions → api**, kiểm tra `SUPABASE_DATABASE_URL`, SQL và trạng thái deploy.
 
 Mở `https://TEN-SITE.netlify.app/login`, dùng tài khoản demo trong `01_TAI_LIEU/05_TAI_KHOAN_DEMO.md`. Kiểm tra đặc biệt: Admin không thấy dữ liệu lương; NV chỉ thấy bản thân; Kế toán không thể tính lương trước khi khóa công; Ban Giám đốc phải duyệt trước khi phát hành phiếu. Sau đó chạy kiểm thử các vai trò theo `01_TAI_LIEU/06_KIEM_THU_VA_NGHIEM_THU.md`.
 

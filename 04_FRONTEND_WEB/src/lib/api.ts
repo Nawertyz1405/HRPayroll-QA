@@ -15,7 +15,9 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   }); } catch { throw new ApiError(0, "Không kết nối được API. Kiểm tra mạng và máy chủ rồi thử lại."); }
   if (res.status === 401 && getToken() && !path.startsWith("/auth/login")) { setToken(null); location.href = "/login"; }
   if (!res.ok) {
-    let msg = res.statusText || `HTTP ${res.status}: Không thể tải dữ liệu`;
+    let msg = res.status === 502 || res.status === 504
+      ? `HTTP ${res.status}: Máy chủ chưa trả được dữ liệu. Vui lòng thử lại.`
+      : `HTTP ${res.status}: Không thể tải dữ liệu`;
     try { const j = await res.json(); msg = typeof j.detail === "string" ? j.detail : Array.isArray(j.detail) ? j.detail.map((d: any) => (typeof d === "string" ? d : d.msg)).join("\n") : j.detail != null ? JSON.stringify(j.detail) : (typeof j.message === "string" ? j.message : msg); } catch {}
     throw new ApiError(res.status, typeof msg === "string" && msg.trim() ? msg : `HTTP ${res.status}: Không thể tải dữ liệu. Kiểm tra API và thử lại.`);
   }

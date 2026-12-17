@@ -103,7 +103,7 @@ test('attendance adjust (open period), punch, lists and filters', async () => {
   assert.equal((await post('/attendance/punch', T.admin, { kind: 'in' })).status, 403, 'no employee profile');
   const sx = emp('SX020'); await db.update('employees', sx.id, { status: 'resigned' });
   const u = await db.insert('users', { username: 'qa_sx020', full_name: 'x', role: 'worker', employee_id: sx.id, password_hash: (await db.all('users')).find(x => x.username === 'sx010').password_hash, status: 'active', token_version: 0 });
-  assert.equal((await post('/auth/login', null, { username:'qa_sx020', password:'Demo@12345678' })).status,401,'inactive employee');
+  assert.equal((await post('/auth/login', null, { username:'qa_sx020', password:'Demo@12345678' })).status,403,'inactive employee');
   await db.update('employees', sx.id, { status: 'active' }); assert.ok(u.id);
   assert.equal((await post(`/attendance/periods/999999/confirm`, T.head1)).status, 409, 'unknown period is not open');
   assert.equal((await post(`/attendance/periods/${locked.id}/lock`, T.hr1)).status, 409, 'already locked');

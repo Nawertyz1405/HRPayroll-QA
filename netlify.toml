@@ -1,11 +1,22 @@
 [build]
   base = "."
-  command = "npm ci --prefix 04_FRONTEND_WEB && npm run build"
+  command = "npm ci --prefix 04_FRONTEND_WEB --no-audit --no-fund && npm run build --prefix 04_FRONTEND_WEB"
   publish = "04_FRONTEND_WEB/dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+  NPM_FLAGS = "--no-audit --no-fund"
 
 [functions]
   directory = "03_BACKEND_API"
   node_bundler = "esbuild"
+  included_files = ["02_CO_SO_DU_LIEU/**/*.sql", "01_TAI_LIEU/**/*.md"]
+
+[[redirects]]
+  from = "/api"
+  to = "/.netlify/functions/api"
+  status = 200
+  force = true
 
 [[redirects]]
   from = "/api/*"
@@ -17,6 +28,7 @@
   from = "/*"
   to = "/index.html"
   status = 200
+  force = true
 
 [dev]
   command = "npm run dev --prefix 04_FRONTEND_WEB"

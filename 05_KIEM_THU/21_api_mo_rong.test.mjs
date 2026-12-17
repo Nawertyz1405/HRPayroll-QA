@@ -92,7 +92,7 @@ test('leave: validation, overlap, insufficient balance, working days only, balan
   const sat = nextDow(mon, 6);
   assert.equal((await post('/leave', T.nv010, { kind: 'annual', start_date: addDays(sat, 1), end_date: addDays(sat, 1), reason: 'Cuối tuần' })).status, 422, 'no working day');
   const ok = await post('/leave', T.nv010, { kind: 'annual', start_date: mon, end_date: addDays(mon, 6), reason: 'Nghỉ phép' });
-  assert.equal(ok.status, 200);
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
   const row = (await db.all('leave')).find(l => l.id === ok.data.id);
   assert.equal(row.days, 6, 'Mon-Sat only, same calendar as payroll');
   assert.equal((await post('/leave', T.nv010, { kind: 'personal', start_date: addDays(mon, 2), end_date: addDays(mon, 2), reason: 'x' })).status, 409, 'overlap');

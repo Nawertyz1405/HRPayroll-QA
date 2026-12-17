@@ -1,4 +1,4 @@
-import { all, one, insert, update } from '../db.mjs';
+import { all, one, insert, update, withTransaction, lockRow } from '../db.mjs';
 import { requireRole, fail, today } from '../auth.mjs';
 import { page, match, visible, makeAudit, str } from '../http-helpers.mjs';
 import { validateContract, isCalendarDate, contractLastDate, hasContractMonths, consecutiveFixedTerms, requiredNotice, noticeGiven } from '../validation/contract.mjs';
@@ -18,15 +18,20 @@ export default async function handle(ctx) {
  }
  if(path==='/contracts'&&method==='GET'){
    requireRole(user,'contract.view');const contracts=await all('contracts');
-   return page(contracts.filter(c=>!params.get('kind')||c.kind===params.get('kind')||(params.get('kind')==='fixed_term'&&c.kind==='short_term'))
-    .filter(c=>!params.get('employee_code')||match(`${emap.get(c.employee_id)?.code||''} ${emap.get(c.employee_id)?.full_name||''}`,params.get('employee_code')))
-    .reverse().map(c=>({...c,employee_code:emap.get(c.employee_id)?.code,employee:emap.get(c.employee_id)?.full_name,
-      kind_label:({indefinite:'Không xác định thời hạn',fixed_term:'Xác định thời hạn',probation:'Hợp đồng thử việc riêng',short_term:'Xác định thời hạn'})[c.kind],
+   const history=params.get('history_employee_id');
+   const query=(params.get('q')||params.get('employee_code')||'').trim();
+   const ordered=contracts.sort((a,b)=>a.start_date.localeCompare(b.start_date)||a.id-b.id);
+   const latest=new Map(); for(const c of ordered){const old=latest.get(c.employee_id);if(!old||c.start_date<=today()||old.start_date>today()&&c.start_date<old.start_date)latest.set(c.employee_id,c);}
+   return page((history?ordered.filter(c=>String(c.employee_id)===history):query?[...ordered].reverse():[...latest.values()].reverse()).filter(c=>!params.get('kind')||c.kind===params.get('kind')||(params.get('kind')==='fixed_term'&&c.kind==='short_term'))
+    .filter(c=>!query||match(`${c.contract_no||''} ${emap.get(c.employee_id)?.code||''} ${emap.get(c.employee_id)?.full_name||''}`,query))
+    .map(c=>({...c,next_contract:ordered.find(x=>x.employee_id===c.employee_id&&x.start_date>c.start_date&&x.status!=='terminated')??null,status:c.status==='terminated'&&(!c.terminated_on||c.terminated_on<=today())?'terminated':c.start_date>today()?'scheduled':c.status==='terminated'&&c.termination_initiated_by?'pending_termination':contractLastDate(c)&&contractLastDate(c)<today()?(c.termination_reason&&!c.termination_initiated_by?'completed':'expired'):'active',employee_code:emap.get(c.employee_id)?.code,employee:emap.get(c.employee_id)?.full_name,
+      kind_label:({indefinite:'Không xác định thời hạn',fixed_term:'Xác định thời hạn',probation:'Hợp đồng thử việc riêng',short_term:'Xác định thời hạn',internship:'Thỏa thuận thực tập'})[c.kind],
       insured:null,tax_mode:hasContractMonths(c,3)?'progressive':'flat'})),params,15);
  }
- if(path==='/contracts'&&method==='POST'){
+ if(path==='/contracts'&&method==='POST'){return withTransaction(async()=>{
    requireRole(user,'contract.manage');const employee=emps.find(e=>e.code===body.employee_code);
    if(!employee)fail(422,'Không tìm thấy nhân viên hợp đồng');
+   await lockRow('employees',employee.id);
    validateContract(body);
    const workType=body.work_type??employee.work_type??'full_time';
    if(!['full_time','part_time'].includes(workType))fail(422,'Hình thức làm việc không hợp lệ');
@@ -40,7 +45,7 @@ export default async function handle(ctx) {
      if(!rates)fail(422,'Cần xác định vùng lương tối thiểu tại nơi làm việc');
      if(unit==='month'&&(body.work_type??workType)!=='part_time'&&Number(body.official_salary)<rates.month)fail(422,'Lương chính thức sau thử việc thấp hơn mức tối thiểu vùng');
    }
-   if(policy&&body.kind!=='probation'){
+   if(policy&&!['probation','internship'].includes(body.kind)){
      if(!rates && Number(body.salary)<Math.min(...Object.values(policy.regional_rates).map(r=>r[unit==='month'?'month':'hour'])))fail(422,'Mức lương thấp hơn mức tối thiểu vùng');
      if(!rates)fail(422,'Cần xác định vùng lương tối thiểu tại nơi làm việc');
      const hours=Number(body.normal_hours);
@@ -51,18 +56,33 @@ export default async function handle(ctx) {
    }
    const monthlyInsurance=body.insurance_salary;
    if(monthlyInsurance!=null&&(!Number.isFinite(Number(monthlyInsurance))||Number(monthlyInsurance)<0))fail(422,'Căn cứ đóng bảo hiểm không hợp lệ');
-   const records=await all('contracts');
+   let records=await all('contracts');
+   if(body.predecessor_id){
+     const prev=records.find(c=>c.id===Number(body.predecessor_id)&&c.employee_id===employee.id);
+     if(!prev||prev.status==='terminated'||employee.status!=='active'||prev.start_date>today())fail(409,'Hợp đồng không còn đủ điều kiện chuyển đổi');
+     if(records.some(x=>x.employee_id===employee.id&&x.start_date>prev.start_date&&x.status!=='terminated'))fail(409,'Đã có hợp đồng kế tiếp');
+     if(!['indefinite','fixed_term'].includes(body.kind))fail(422,'Hợp đồng kế tiếp phải là hợp đồng lao động chính thức');
+     const end=new Date(Date.parse(body.start_date+'T00:00:00Z')-86400000).toISOString().slice(0,10);
+     if(!prev.end_date||end!==prev.end_date||end<prev.start_date)fail(422,'Hợp đồng kế tiếp phải bắt đầu ngay sau ngày hết hạn hợp đồng cũ');
+     if((await all('periods')).some(p=>p.status==='locked'&&p.start<=end&&p.end>=end&&end!==prev.end_date))fail(409,'Không thay đổi hợp đồng trong kỳ công đã khóa');
+     await update('contracts',prev.id,{status:'active',termination_initiated_by:null,terminated_on:prev.end_date,termination_reason:prev.kind==='probation'?'Hoàn thành thử việc, chuyển chính thức':prev.kind==='internship'?'Hoàn thành thực tập, chuyển chính thức':'Ký hợp đồng kế tiếp'});
+     records=await all('contracts');
+   }
    if(['fixed_term','short_term'].includes(body.kind)&&consecutiveFixedTerms(records,employee.id)>=2&&body.statutory_exception!==true)fail(422,'Đã ký 2 hợp đồng xác định thời hạn liên tiếp: hợp đồng tiếp theo phải là không xác định thời hạn (Điều 20 BLLĐ)');
    if(records.some(c=>c.employee_id===employee.id&&(c.status!=='terminated'||c.terminated_on)&&(!contractLastDate(c)||contractLastDate(c)>=body.start_date)&&(!body.end_date||c.start_date<=body.end_date)))fail(409,'Thời hạn hợp đồng bị chồng lấn');
    const created=await insert('contracts',{...body,kind:body.kind==='short_term'?'fixed_term':body.kind,is_seasonal:body.kind==='short_term'||body.is_seasonal===true,work_type:workType,minimum_wage_region:region,employee_id:employee.id,contract_no:body.contract_no||`HD-${new Date().getFullYear()}-${crypto.randomUUID().slice(0,8).toUpperCase()}`,status:'active'});
-   if((body.pay_unit??'month')==='month'&&body.start_date<=today()&&(!body.end_date||body.end_date>=today()))await update('employees',employee.id,{base_salary:Number(body.salary),insurance_salary:Number(body.salary)});
+   if((body.pay_unit??'month')==='month'&&body.start_date<=today()&&(!body.end_date||body.end_date>=today()))await update('employees',employee.id,{effective_contract_id:created.id,contract_kind:created.kind,contract_effective_from:created.start_date,base_salary:Number(body.salary),insurance_salary:['internship','probation'].includes(body.kind)?0:Number(body.insurance_salary??body.salary),work_type:workType,minimum_wage_region:region,...(employee.position==='Thực tập sinh'&&body.kind!=='internship'?{position:employee.block==='production'?'Công nhân':'Nhân viên'}:{})});
    await makeAudit(user,'contract.create',employee.code,null,{contract_id:created.id,kind:created.kind,start_date:created.start_date,end_date:created.end_date??null});return created;
- }
+ });}
  const tmatch=path.match(/^\/contracts\/(\d+)\/terminate$/);
- if(tmatch&&method==='POST'){
+ if(tmatch&&method==='POST'){return withTransaction(async()=>{
    requireRole(user,'contract.manage');const c=await one('contracts',tmatch[1]);if(!c)fail(404,'Hợp đồng không tồn tại');
-   if(c.status==='terminated')fail(409,'Hợp đồng đã chấm dứt');
-   const end=body?.effective_date||today();if(!isCalendarDate(end)||end<c.start_date||(c.end_date&&end>c.end_date))fail(422,'Ngày chấm dứt không hợp lệ');
+   await lockRow('employees',c.employee_id);const fresh=await one('contracts',c.id);
+   if(fresh.status==='terminated'&&fresh.termination_initiated_by||fresh.status==='terminated'&&(!fresh.terminated_on||fresh.terminated_on<today()))fail(409,'Hợp đồng đã chấm dứt');
+   const successors=(await all('contracts')).filter(x=>x.employee_id===c.employee_id&&x.id!==c.id&&x.start_date>c.start_date&&x.status!=='terminated');
+   if(successors.some(x=>x.start_date<=today()))fail(409,'Không thể hủy hợp đồng kế tiếp đã có hiệu lực');
+   if(successors.length&&(!body.cancel_successors||!str(body.successor_basis)))fail(409,'Cần xác nhận căn cứ hủy hợp đồng kế tiếp');
+   const end=body?.effective_date||today();if(successors.some(x=>x.start_date<=end))fail(422,'Ngày chấm dứt phải trước ngày hiệu lực hợp đồng kế tiếp');if(!isCalendarDate(end)||end<c.start_date||(c.end_date&&end>c.end_date))fail(422,'Ngày chấm dứt không hợp lệ');
    if(!str(body?.reason))fail(422,'Cần lý do chấm dứt hợp đồng');
    // Đơn phương chấm dứt phải báo trước (Điều 35 NLĐ, Điều 36 NSDLĐ BLLĐ 2019); thỏa thuận/hết hạn không áp dụng.
    const initiated=body?.initiated_by??'mutual';
@@ -77,18 +97,21 @@ export default async function handle(ctx) {
      if(given<need.days&&!notice.basis)fail(422,`Thời hạn báo trước chưa đủ: cần ít nhất ${need.days} ngày${need.unit==='working'?' làm việc':''}, mới có ${given} ngày (${initiated==='employee'?'Điều 35':'Điều 36'} BLLĐ 2019). Nếu thuộc trường hợp không cần báo trước, ghi rõ căn cứ.`);
    }
    const periods=await all('periods');if(periods.some(p=>p.status==='locked'&&p.start<=end&&p.end>=end&&end<(c.end_date??'9999-12-31')))fail(409,'Ngày chấm dứt thuộc kỳ công đã khóa; cần điều chỉnh kỳ khóa có phê duyệt');
+   for(const next of successors){await update('contracts',next.id,{status:'terminated',terminated_on:null,termination_reason:str(body.successor_basis),termination_initiated_by:'mutual'});await makeAudit(user,'contract.cancel_successor',next.contract_no,next,{reason:body.successor_basis});}
    await update('contracts',c.id,{status:'terminated',terminated_on:end,termination_reason:str(body.reason),termination_initiated_by:initiated,termination_notice:notice});
+   await update('employees',c.employee_id,{resigned_on:end,status:end<today()?'resigned':'active',settlement_reason:initiated==='expiry'?'contract_expiry':initiated==='mutual'?'mutual':initiated==='employer'?'employer_unilateral':'resign_with_notice'});
    await makeAudit(user,'contract.terminate',c.contract_no,{status:c.status,end_date:c.end_date??null},{status:'terminated',terminated_on:end,initiated_by:initiated,notice});
    return {status:'terminated',terminated_on:end,initiated_by:initiated,notice};
- }
+ });}
  // renewal keeps the previous contract unchanged (history) and creates the next one from the day after.
  const rmatch=path.match(/^\/contracts\/(\d+)\/renew$/);
  if(rmatch&&method==='POST'){
    requireRole(user,'contract.manage');const c=await one('contracts',rmatch[1]);if(!c)fail(404,'Hợp đồng không tồn tại');
-   if(c.status==='terminated'||!c.end_date)fail(409,'Chỉ gia hạn hợp đồng có thời hạn còn hiệu lực');
+   if(c.status==='terminated'||!c.end_date||!['fixed_term','short_term'].includes(c.kind))fail(409,'Chỉ gia hạn hợp đồng có thời hạn còn hiệu lực');
    const employee=emps.find(e=>e.id===c.employee_id);if(!employee||employee.status!=='active')fail(409,'Nhân viên không còn làm việc');
    const start=new Date(Date.parse(c.end_date+'T00:00:00Z')+86400000).toISOString().slice(0,10);
    const requestedKind=body.kind??'fixed_term';
+   if(!['indefinite','fixed_term','short_term'].includes(requestedKind))fail(422,'Loại hợp đồng gia hạn không hợp lệ');
    const kind=requestedKind==='short_term'?'fixed_term':requestedKind;
    const next={...c,...body,kind,start_date:start,end_date:kind==='indefinite'?null:body.end_date,employee_code:employee.code,official_salary:undefined,probation_grade:undefined};
    delete next.id;delete next.status;delete next.terminated_on;delete next.contract_no;delete next.created_at;delete next.updated_at;

@@ -115,7 +115,7 @@ test('payroll guard rails: tax brackets, policy selection, missing contract days
   const gap = calculateEmployeePayroll({ employee, period, taxPolicy: tax, insurancePolicy: { is_verified: true }, standardDays: workdays.length, attendance: att,
     contracts: [{ id: 1, employee_id: 1, start_date: '2026-07-06', status: 'active', salary: 22000000, allowances: [{ name: 'zero', amount: 0 }, { name: 'Xăng', amount: 1000000, insurable: true }] }] });
   assert.ok(gap.errors.some(x => x.startsWith('Thiếu hợp đồng hiệu lực')), 'days before the contract are flagged');
-  const nr = calculateEmployeePayroll({ employee: { ...employee, tax_residency: 'nonresident' }, period, taxPolicy: tax, insurancePolicy: { is_verified: true }, standardDays: workdays.length, attendance: att,
+  const nr = calculateEmployeePayroll({ employee: { ...employee, tax_residency: 'nonresident' }, period, config: { attendance_bonus_amount: 0 }, taxPolicy: tax, insurancePolicy: { is_verified: true }, standardDays: workdays.length, attendance: att,
     contracts: [{ id: 1, employee_id: 1, start_date: '2020-01-01', status: 'active', salary: 22000000 }], adjustments: [{ employee_id: 1, type: 'BONUS', amount: 1000000 }] });
   assert.equal(nr.bonus, 1000000, 'kind read from legacy "type"');
   assert.equal(nr.tax, Math.round(nr.gross * 0.2), 'nonresident default 20% on gross');

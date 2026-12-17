@@ -11,6 +11,7 @@ call npm ci --prefix 04_FRONTEND_WEB --no-audit --no-fund || exit /b 1
 call npm run test:offline || exit /b 1
 call npm run test:srs || exit /b 1
 call npm run build || exit /b 1
-call netlify deploy --prod --no-build || exit /b 1
-echo [OK] Frontend + Netlify Functions da duoc deploy. Kiem tra /api/health: HTTP 200, schema_ready=true, schema_version=005-regular-run-index.
+call npm run check:netlify || exit /b 1
+call netlify deploy --prod --no-build --dir=04_FRONTEND_WEB/dist --functions=03_BACKEND_API || exit /b 1
+echo [OK] Frontend + Netlify Functions da duoc deploy. Kiem tra /api/health: HTTP 200, schema_ready=true, schema_version=006-production-team.
 pause

@@ -183,9 +183,16 @@ export const TABLES = {
     "kind": "TEXT",
     "version": "INTEGER",
     "effective_from": "DATE",
+    "effective_to": "DATE",
     "is_verified": "BOOLEAN",
     "verified_by": "BIGINT",
-    "note": "TEXT"
+    "note": "TEXT",
+    "instrument": "TEXT",
+    "issued_on": "DATE",
+    "source_url": "TEXT",
+    "review_due": "DATE",
+    "verification": "JSONB",
+    "verification_history": "JSONB"
   },
   "payroll_runs": {
     "year": "INTEGER",

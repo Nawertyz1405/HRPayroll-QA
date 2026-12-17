@@ -2,25 +2,33 @@
 // Every entity is stored in its OWN typed table (public.hrp_*), with SQL FKs / unique keys.
 // `extra` retains non-core UI fields while migration to fully typed schema proceeds.
 // No database secret may be exposed to the browser or VITE_* variables.
-import { createRequire } from 'node:module';
-const require = createRequire(import.meta.url);
+import postgres from 'postgres';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { TABLES } from './schema.mjs';
 
 let client;
 const transactionContext = new AsyncLocalStorage();
+// Cloudflare Workers: a socket cannot outlive the request that opened it, so the Worker entry
+// (cloudflare/worker.mjs) opens one client per request through Hyperdrive and closes it afterwards.
+const requestClientContext = new AsyncLocalStorage();
+export async function withRequestClient(url, work, options = {}) {
+  const sql = postgres(url, { max: 5, prepare: false, idle_timeout: 5, connect_timeout: 10, onnotice: () => {}, ...options });
+  try { return await requestClientContext.run(sql, work); }
+  finally { await sql.end({ timeout: 2 }).catch(() => {}); }
+}
 function connect() {
   const transaction = transactionContext.getStore();
   if (transaction) return transaction;
+  const perRequest = requestClientContext.getStore();
+  if (perRequest) return perRequest;
   if (!client) {
     const url = process.env.SUPABASE_DATABASE_URL;
-    if (!url) throw new Error('SUPABASE_DATABASE_URL is not configured in Netlify Functions');
+    if (!url) throw new Error('SUPABASE_DATABASE_URL is not configured (Netlify Functions / local)');
     // SSL is mandatory, except for a disposable local test database (HRPAYROLL_DB_SSL=disable AND host localhost/127.0.0.1).
     let host='';try{host=new URL(url).hostname}catch{}
     const localNoSsl=process.env.HRPAYROLL_DB_SSL==='disable'&&['localhost','127.0.0.1','::1'].includes(host);
-    const postgres = require('postgres');
     client = postgres(url, {
-      ssl: localNoSsl ? false : 'require', prepare: false, max: Math.max(1, Math.min(10, Number(process.env.HRPAYROLL_DB_POOL_MAX) || 2)), idle_timeout: 20, connect_timeout: 10,
+      ssl: localNoSsl ? false : 'require', prepare: false, max: Math.max(1, Math.min(10, Number(process.env.HRPAYROLL_DB_POOL_MAX) || 2)), idle_timeout: localNoSsl && process.env.HRP_REAL_DB==='1' ? 1 : 20, connect_timeout: 10,
       onnotice: () => {},
     });
   }
@@ -172,14 +180,15 @@ export async function personalPublishedPayslips(employeeId) {
   const id=Number(employeeId);
   if(!Number.isSafeInteger(id)||id<=0)throw new Error('Invalid employee ID');
   const sql=connect();
-  const rows=await sql`SELECT i.*, s.month AS slip_month, s.year AS slip_year
+  const rows=await sql`SELECT i.*, s.month AS slip_month, s.year AS slip_year, e.position AS profile_position, e.dependents AS profile_dependents
     FROM public.hrp_payslips s
     JOIN public.hrp_payroll_runs r ON r.id=s.run_id AND r.status='published'
     JOIN public.hrp_payroll_items i ON i.id=s.payroll_item_id
+    LEFT JOIN public.hrp_employees e ON e.id=i.employee_id
     WHERE s.employee_id=${id} AND i.employee_id=${id}
     ORDER BY s.year DESC, s.month DESC, s.id DESC`;
   const fields=info('payroll_items').fields;
-  return rows.map(row=>({...fromDb(row,fields),month:Number(row.slip_month),year:Number(row.slip_year)}));
+  return rows.map(row=>({...fromDb(row,fields),month:Number(row.slip_month),year:Number(row.slip_year),profile_position:row.profile_position,profile_dependents:row.profile_dependents == null ? null : Number(row.profile_dependents)}));
 }
 // scoped, parameterized reads so request handlers do not load whole tables.
 // Project only the fields needed by summary reads, while keeping full rows as the default.

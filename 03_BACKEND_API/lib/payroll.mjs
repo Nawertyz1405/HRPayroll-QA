@@ -11,13 +11,15 @@ export function selectEffectivePolicy(policies, kind, date) {
 }
 const money=n=>Math.round(Number(n)||0);
 const positive=n=>Math.max(0,Number(n)||0);
-export function progressiveTax(income, brackets=[]) {
+export function progressiveTax(income, brackets=[], breakdown) {
   let previous=0, remaining=positive(income), tax=0;
   for(const [limit,percent] of brackets) {
     const ceiling=limit==null?Infinity:Number(limit);
     if(ceiling<previous) throw Error('Các bậc thuế không tăng dần');
     const slice=Math.max(0,Math.min(remaining,ceiling-previous));
-    tax+=slice*positive(percent)/100;
+    const rate=positive(percent), amount=slice*rate/100;
+    if(slice>0)breakdown?.push({ lower:previous, upper:limit, base:slice, rate, amount:money(tax+amount)-money(tax) });
+    tax+=amount;
     remaining-=slice; previous=ceiling;
     if(remaining<=0)break;
   }
@@ -53,7 +55,7 @@ export const OT_LIMIT_RULES=[
   {regime:'rest_day',label:'Ngày nghỉ hằng tuần, ngày lễ, Tết',rule:`Làm thêm ≤ ${OT_LIMITS.rest_day_ot_hours} giờ/ngày`,basis:'Khoản 4 Điều 60 NĐ 145/2020'},
   {regime:'pending',label:'Hồ sơ chưa xác nhận chế độ',rule:'Dòng làm thêm ngày thường chờ HR xác nhận chế độ và Kế toán rà soát',basis:'Quy trình nội bộ'}];
 export function calculateEmployeePayroll({employee,attendance=[],overtime=[],adjustments=[],contracts=[],config={},taxPolicy={},insurancePolicy={},period,
-  standardDays:standardInput,standardSource,standardDaysByContract=null,insuranceMonth=null,insuranceReconciliation=null,otYearToDateHours=0,otHistory=null,settlementOnly=false,priorAttendance=[]}) {
+  standardDays:standardInput,standardSource,standardDaysByContract=null,insuranceMonth=null,insuranceReconciliation=null,otYearToDateHours=0,otHistory=null,settlementOnly=false,priorAttendance=[],terminationSettlement=null}) {
   if(!Array.isArray(taxPolicy.brackets)||!taxPolicy.brackets.length||taxPolicy.brackets.at(-1)?.[0]!==null) throw Object.assign(new Error('Thiếu hoặc sai biểu thuế áp dụng cho kỳ lương'),{status:422});
   const e=employee;
   const demoLate=demoLateRows(attendance,e,config,priorAttendance);attendance=demoLate.rows;
@@ -227,11 +229,25 @@ export function calculateEmployeePayroll({employee,attendance=[],overtime=[],adj
     // Only verified compensation for material damage (Art. 129) may be deducted; never a disciplinary fine.
     else if(kind==='deduction'&&a.legal_basis_verified===true&&a.reason_type==='material_damage')fines+=amount;
   }
-  bonus=money(bonus+backPay);
-  const allowance=money(nightPay+extraAllowance+contractAllowance);
+  // Thưởng chuyên cần (quy định của chủ dự án): đủ công chuẩn VÀ không đi muộn trong kỳ.
+  // Đi muộn = trễ quá 5 phút, hoặc trễ 1–5 phút vượt 3 lần ân hạn/tháng (BR-04). Các khoản thưởng khác do HR/Kế toán nhập được cộng thêm.
+  const attendanceBonusAmount=config.attendance_bonus_amount!=null&&Number.isFinite(Number(config.attendance_bonus_amount))?positive(config.attendance_bonus_amount):500000;
+  const graceUsed=new Map();let lateDays=0, totalLate=0, maxLate=0;
+  for(const a of [...attendance].sort((x,y)=>String(x.work_date).localeCompare(String(y.work_date)))){
+    const late=Math.max(0,Number(a.late_minutes)||0);if(!late)continue;
+    totalLate+=late; maxLate=Math.max(maxLate,late);
+    const m=String(a.work_date||'').slice(0,7),used=graceUsed.get(m)||0;
+    if(late<=5&&used<3)graceUsed.set(m,used+1);else lateDays++;
+  }
+  const bonusRule=config.attendance_bonus_rule??'grace';
+  const punctual=bonusRule==='period20'?totalLate<=20:bonusRule==='each20'?maxLate<=20:lateDays===0;
+  const attendanceBonus=(!settlementOnly&&standardDays>0&&work_days>=standardDays&&punctual)?attendanceBonusAmount:0;
+  bonus=money(attendanceBonus+bonus+backPay);
+  const terminationPay=money(terminationSettlement?.total??0);
+  const allowance=money(nightPay+extraAllowance+contractAllowance+terminationPay);
   const gross=money(work_pay+ot_pay+allowance+bonus);
   const income={regular_work:money(regularPay),paid_leave_holiday:money(leavePay),overtime:ot_pay,night_work:nightPay,
-    contract_allowance:money(contractAllowance),other_allowance:money(extraAllowance),bonus:money(bonus-backPay),back_pay:money(backPay)};
+    contract_allowance:money(contractAllowance),other_allowance:money(extraAllowance),unused_annual_leave:money(terminationSettlement?.annual_leave?.payout??0),severance:money(terminationSettlement?.severance?.amount??0),attendance_bonus:money(attendanceBonus),bonus:money(bonus-backPay-attendanceBonus),back_pay:money(backPay)};
   const incomeDiff=gross-Object.values(income).reduce((a,b)=>a+b,0);if(incomeDiff)income.rounding=incomeDiff;
   const nonresident=e.tax_residency==='nonresident';
   const legacyUnpaid=positive(e.unpaid_workdays_by_month?.[`${period.year}-${String(period.month).padStart(2,'0')}`]);
@@ -294,7 +310,7 @@ export function calculateEmployeePayroll({employee,attendance=[],overtime=[],adj
   // Tiền ăn giữa ca/ăn trưa trả bằng tiền: phần trong mức trần không tính vào thu nhập chịu thuế (từ 01/07/2026: 1,2 triệu/tháng).
   const mealCap=positive(taxPolicy.meal_exempt_cap??(String(taxPolicy.effective_from??'')>='2026-07-01'?1200000:0));
   const mealExempt=money(Math.min(mealAllowance,mealCap));
-  const exempt=otExemptFinal+nightExempt+mealExempt;
+  const exempt=otExemptFinal+nightExempt+mealExempt+terminationPay;
   const tax_exemption={
     ot:{pay:ot_pay,exempt:otExemptFinal,pending_review:money(otPending),taxable:money(ot_pay-otExemptFinal-otPending),lines:otLines},
     night:{allowance_pay:nightPay,exempt:nightExempt,taxable:money(Math.max(0,nightPay-Math.min(nightPay,money(exemptNight)))),pending_review:nightPending,lines:nightLines},
@@ -308,7 +324,9 @@ export function calculateEmployeePayroll({employee,attendance=[],overtime=[],adj
   // chọn theo NGÀY THỰC TRẢ). Dưới ngưỡng vẫn khấu trừ nếu cá nhân yêu cầu; có cam kết hợp lệ (mẫu cam kết) thì tạm chưa khấu trừ.
   const flatDue=(gross-exempt>=Number(taxPolicy.flat_threshold??2000000)||e.request_flat_withholding===true)&&e.flat_withholding_commitment!==true;
   const flatTax=flatDue?contribution(gross-exempt,taxPolicy.flat_rate):0;
-  const tax=nonresident?contribution(gross-exempt,taxPolicy.nonresident_rate??20):flat?flatTax:progressiveTax(taxable,taxPolicy.brackets);
+  const taxBrackets=[];
+  const tax=nonresident?contribution(gross-exempt,taxPolicy.nonresident_rate??20):flat?flatTax:progressiveTax(taxable,taxPolicy.brackets,taxBrackets);
+  const taxCalculation={brackets:taxBrackets,rate:nonresident?Number(taxPolicy.nonresident_rate??20):flat?Number(taxPolicy.flat_rate):null};
   const deductionLimit=Math.floor(Math.max(0,gross-bhxh-bhyt-bhtn-tax)*.3);
   const total_deduction=money(bhxh+bhyt+bhtn+tax+fines+insAdj+demoLate.penalty);
   const net=gross-total_deduction;
@@ -320,8 +338,9 @@ export function calculateEmployeePayroll({employee,attendance=[],overtime=[],adj
   return {employee_id:e.id,code:e.code,name:e.full_name,department:e.department,
     work_days,ot_hours:Math.round(ot_hours*100)/100,work_pay,ot_pay,allowance,bonus,gross,bhxh,bhyt,bhtn,tax,
     other_deduction:money(fines+insAdj+demoLate.penalty),total_deduction,net,errors,
-    snapshot:{standard_days:standardDays,standard_days_source:standard_source,base_salary:base,insurance_salary:insuranceBase,contract_id:contract?.id??null,
-      pay_unit:payUnit,daily_rate:money(daily),hourly_rate:money(hourly),late_penalty_demo:demoLate.penalty,company_insurance:company,contract_kind:contract?.kind??null,contract_under_month:!!contract&&(contract.kind==='short_term'||(contract.kind==='fixed_term'&&!hasContractMonths(contract,1))),contract_no:contract?.contract_no??null,work_type:contract?.work_type??e.work_type,insured:insuranceBase>0,taxable_income:money(flat||nonresident?gross-exempt:taxable),tax_mode:nonresident?'nonresident':flat?'flat':'progressive',ot_tax_exempt:exempt,tax_exemption,
+    snapshot:{termination_settlement:terminationSettlement,standard_days:standardDays,standard_days_source:standard_source,base_salary:base,insurance_salary:insuranceBase,contract_id:contract?.id??null,
+      pay_unit:payUnit,daily_rate:money(daily),hourly_rate:money(hourly),late_penalty_demo:demoLate.penalty,attendance_bonus:attendanceBonus,attendance_bonus_rule:bonusRule,late_minutes_total:totalLate,late_days:lateDays,company_insurance:company,company_tnld_rate:positive(insurancePolicy.co_tnld),contract_kind:contract?.kind??null,contract_under_month:!!contract&&(contract.kind==='short_term'||(contract.kind==='fixed_term'&&!hasContractMonths(contract,1))),contract_no:contract?.contract_no??null,work_type:contract?.work_type??e.work_type,insured:insuranceBase>0,taxable_income:money(flat||nonresident?gross-exempt:taxable),tax_calculation:taxCalculation,tax_mode:nonresident?'nonresident':flat?'flat':'progressive',ot_tax_exempt:exempt,tax_exemption,
+      position:e.position??null,tax_details:{dependents:positive(e.dependents),assessable_income:money(gross-exempt),insurance_deduction:flat||nonresident?0:money(bhxh+bhyt+bhtn+insAdj),personal_deduction:flat||nonresident?0:positive(taxPolicy.personal_deduction??0),dependent_deduction:flat||nonresident?0:positive(e.dependents)*positive(taxPolicy.dependent_deduction??0)},
       income,deductions:{bhxh,bhyt,bhtn,tax,compensation:money(fines),insurance_reconciliation:insAdj},
       insurance_month:insuranceMonth?{...insuranceMonth,candidate}:{month:`${period.year}-${String(period.month).padStart(2,'0')}`,insured:legacyDue,complete:null,non_working_days:legacyUnpaid,candidate},
       insurance_types:byType,standard_days_by_contract:standardDaysByContract??null,row_kind:settlementOnly?'settlement_only':'regular',

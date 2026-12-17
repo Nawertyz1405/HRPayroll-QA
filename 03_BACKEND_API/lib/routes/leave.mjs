@@ -2,7 +2,7 @@ import { all, one, insert, bulk, update, withTransaction, select, lockRow } from
 import { requireRole, fail } from '../auth.mjs';
 import { page, match, str, visible, blockedRange, makeAudit, addDays } from '../http-helpers.mjs';
 import { isCalendarDate } from '../validation/date.mjs';
-import { officeWorkDays, weekday } from '../calculations/work-calendar.mjs';
+import { officeWorkDays, weekday, DEFAULT_PRODUCTION_WORK_DAYS } from '../calculations/work-calendar.mjs';
 import { selectEffectivePolicy } from '../payroll.mjs';
 import { canDecide, delegationProblem, activeDelegation, primaryApprovers } from '../approval.mjs';
 import { annualLeaveEntitlement, annualLeaveDetail } from '../periods.mjs';
@@ -20,6 +20,7 @@ async function workingDates(employee,start,end){
   const a=assignments.find(r=>r.employee_id===employee.id&&r.work_date===d);
   const shift=a?shifts.find(s=>s.id===a.shift_id):employee.block!=='production'&&week.has(weekday(d))?shifts.find(s=>s.code==='HC'):null;
   if(shift&&shift.code!=='OFF')days.push({date:d,shift:shift.code});
+  else if(!a&&employee.block==='production'&&DEFAULT_PRODUCTION_WORK_DAYS.includes(weekday(d)))fail(422,'Quản đốc chưa xếp lịch ca ngày '+d);
  }
  return days;
 }
@@ -35,7 +36,7 @@ async function applyApprovedLeave(l,employee,workingDates){
    for(const d of days){const old=atts.find(a=>a.employee_id===l.employee_id&&a.work_date===d.date);if(old&&(old.locked||old.check_in||old.check_out))fail(409,'Ngày nghỉ có dữ liệu công thực tế hoặc đã khóa; cần đối soát trước khi duyệt');}
    for(const d of days){
      const old=atts.find(a=>a.employee_id===l.employee_id&&a.work_date===d.date);
-     const row={employee_id:l.employee_id,work_date:d.date,shift:d.shift,check_in:null,check_out:null,work_day:l.kind==='annual'?1:0,deduction_day:0,worked_hours:0,regular_minutes:0,night_minutes:0,late_minutes:0,early_minutes:0,late_level:0,status:'leave',leave_kind:l.kind,source:l.kind+'-leave',unpaid:l.kind==='unpaid',leave_id:l.id,locked:false};
+     const row={employee_id:l.employee_id,work_date:d.date,shift:d.shift??'CA1',check_in:null,check_out:null,work_day:l.kind==='annual'?1:0,deduction_day:0,worked_hours:0,regular_minutes:0,night_minutes:0,late_minutes:0,early_minutes:0,late_level:0,status:'leave',leave_kind:l.kind,source:l.kind+'-leave',unpaid:l.kind==='unpaid',leave_id:l.id,locked:false};
      if(old)await update('attendance',old.id,row);else await insert('attendance',row);
    }
    if(l.kind==='annual')await update('leave_balance',b.id,{used:Number(b.used)+Number(l.days),remaining:Number(b.remaining)-Number(l.days)});
@@ -69,15 +70,24 @@ export default async function handle(ctx) {
  }
  if(path==='/leave'&&method==='GET'){
   const users=await all('users');
-  const decision=l=>l.status==='pending'&&emap.get(l.employee_id)?canDecide({approver:user,employee:emap.get(l.employee_id),users,emps,date:l.start_date}):{ok:false};
+  const decision=l=>l.status==='pending'&&emap.get(l.employee_id)?canDecide({approver:user,employee:emap.get(l.employee_id),users,emps,date:today()}):{ok:false};
   // a valid delegate also sees the pending requests delegated to them
   const leaves=(await all('leave')).filter(l=>visible(user,emps,l.employee_id)||decision(l).ok).reverse();const filtered=leaves.filter(l=>(!params.get('status')||l.status===params.get('status'))&&(!params.get('kind')||l.kind===params.get('kind')));
   const stats={};for(const l of leaves)stats[l.status]=(stats[l.status]||0)+1;
   const byId=new Map(users.map(u=>[String(u.id),u]));
   return {...page(filtered.map(l=>{const d=decision(l);return {...l,employee:emap.get(l.employee_id)?.full_name,employee_code:emap.get(l.employee_id)?.code,department:emap.get(l.employee_id)?.department,
     can_decide:d.ok===true,decision_via:l.decision_via??(d.ok?d.via:undefined),
-    no_approver:l.status==='pending'&&!!emap.get(l.employee_id)&&!primaryApprovers({employee:emap.get(l.employee_id),requester:users.find(u=>String(u.employee_id)===String(l.employee_id))??null,users,emps}).length,approver_role:canDecide({approver:{id:null},employee:emap.get(l.employee_id)??{},users,emps,date:l.start_date}).approver_role,
+    no_approver:l.status==='pending'&&!!emap.get(l.employee_id)&&!primaryApprovers({employee:emap.get(l.employee_id),requester:users.find(u=>String(u.employee_id)===String(l.employee_id))??null,users,emps}).length,approver_role:canDecide({approver:{id:null},employee:emap.get(l.employee_id)??{},users,emps,date:today()}).approver_role,
     approver:l.approver_id?byId.get(String(l.approver_id))?.full_name??null:null};}),params),stats};
+ }
+ if(path==='/leave/preview'&&method==='GET'){
+  requireRole(user,'leave.create');const employee=emap.get(user.employee_id);
+  const start=params.get('start_date'),end=params.get('end_date');
+  if(!employee||!isCalendarDate(start)||!isCalendarDate(end)||end<start||Date.parse(end)-Date.parse(start)>366*86400000)fail(422,'Khoảng ngày không hợp lệ');
+  const days=(await workingDates(employee,start,end)).length;
+  const b=(await all('leave_balance')).find(x=>x.employee_id===employee.id&&Number(x.year)===Number(start.slice(0,4)));
+  const pending=(await all('leave')).filter(x=>x.employee_id===employee.id&&x.kind==='annual'&&x.status==='pending'&&x.start_date.slice(0,4)===start.slice(0,4)).reduce((n,x)=>n+Number(x.days),0);
+  return {days,remaining:b?Math.max(0,Number(b.remaining)-pending):null};
  }
  if(path==='/leave'&&method==='POST'){
   requireRole(user,'leave.create');if(!user.employee_id)fail(403,'Tài khoản không có hồ sơ nhân viên');
@@ -88,31 +98,27 @@ export default async function handle(ctx) {
   if(Date.parse(body.end_date)-Date.parse(body.start_date)>366*86400000)fail(422,'Khoảng ngày nghỉ quá dài');
   const employee=emap.get(user.employee_id);if(!employee||employee.status!=='active')fail(403,'Nhân viên không hoạt động');
   const days=['annual','unpaid','sick'].includes(body.kind)?(await workingDates(employee,body.start_date,body.end_date)).length:1+Math.round((Date.parse(body.end_date)-Date.parse(body.start_date))/86400000);
-  if(!days)fail(422,employee?.block==='production'?'Không có ngày làm việc trong đơn nghỉ: Quản đốc chưa xếp lịch ca cho những ngày này (hoặc đều là ngày nghỉ/lễ). Liên hệ Quản đốc xếp lịch ca trước khi gửi đơn':'Không có ngày làm việc trong đơn nghỉ (các ngày chọn đều là ngày nghỉ hằng tuần hoặc ngày lễ)');
+  if(!days)fail(422,'Không có ngày làm việc trong khoảng ngày đã chọn');
   const balances=await all('leave_balance');const b=balances.find(x=>x.employee_id===user.employee_id&&x.year===Number(body.start_date.slice(0,4)));
   if(body.kind==='annual'&&!b)fail(409,`Chưa mở quỹ phép năm ${body.start_date.slice(0,4)}; HR cần mở quỹ phép trước`);
   if(body.kind==='annual'&&b.remaining<days)fail(409,`Số ngày phép năm còn lại không đủ (còn ${b.remaining}, cần ${days})`);
   const leaves=await all('leave');if(body.kind!=='explanation'&&leaves.some(x=>x.employee_id===user.employee_id&&x.kind!=='explanation'&&['pending','approved'].includes(x.status)&&x.start_date<=body.end_date&&x.end_date>=body.start_date))fail(409,'Đơn trùng khoảng ngày nghỉ');
-  // Người đứng đầu (Giám đốc) không còn thành viên Ban Giám đốc nào khác đang hoạt động: không ai đủ thẩm quyền duyệt,
-  // đơn được GHI NHẬN (không phải tự duyệt), lưu nhật ký và báo HR để theo dõi công, phép.
-  const users=await all('users');const requester=users.find(u=>String(u.employee_id)===String(user.employee_id));
-  const soleHead=requester?.role==='director'&&!primaryApprovers({employee,requester,users,emps}).length;
   return withTransaction(async()=>{
    // khóa hồ sơ của người gửi rồi kiểm tra lại trùng ngày trong giao dịch: hai đơn trùng gửi cùng lúc chỉ một đơn được tạo
    await lockRow('employees',user.employee_id);
    if(body.kind!=='explanation'&&(await all('leave')).some(x=>x.employee_id===user.employee_id&&x.kind!=='explanation'&&['pending','approved'].includes(x.status)&&x.start_date<=body.end_date&&x.end_date>=body.start_date))fail(409,'Đơn trùng khoảng ngày nghỉ');
+   if(body.kind==='annual'){
+    const current=b?await lockRow('leave_balance',b.id):null;
+    const pending=(await all('leave')).filter(x=>x.employee_id===user.employee_id&&x.kind==='annual'&&x.status==='pending'&&x.start_date.slice(0,4)===body.start_date.slice(0,4)).reduce((n,x)=>n+Number(x.days),0);
+    const available=Math.max(0,Number(current?.remaining??0)-pending);
+    if(days>available)fail(409,`Bạn chỉ còn ${available} ngày phép khả dụng, đang xin ${days} ngày. Vui lòng chọn lại thời gian nghỉ.`);
+   }
    const draft=await insert('leave',{code:`DN-${crypto.randomUUID()}`,employee_id:user.employee_id,
      kind:body.kind,reason_type:body.reason_type||null,start_date:body.start_date,end_date:body.end_date,days,reason:str(body.reason),status:'pending'});
    // mã đơn theo id (không theo số lượng bản ghi: hai người gửi cùng lúc sẽ trùng mã)
    const created={...draft,code:`DN${String(draft.id).padStart(6,'0')}`};await update('leave',draft.id,{code:created.code});
    await makeAudit(user,'leave.create',created.code);
-   if(!soleHead)return {id:created.id,code:created.code,status:'pending'};
-   await applyApprovedLeave(created,employee,workingDates);
-   const patch={status:'approved',approver_id:null,decided_at:new Date().toISOString(),decision_via:'recorded_no_superior',
-     decision_note:'Ghi nhận: không có thành viên Ban Giám đốc khác đủ thẩm quyền duyệt'};
-   await update('leave',created.id,patch);await makeAudit(user,'leave.recorded_no_superior',created.code,null,patch);
-   for(const hr of users.filter(u=>u.role==='hr'&&u.is_active!==false))await insert('notifications',{user_id:hr.id,employee_id:employee.id,kind:'leave_recorded',title:'Đơn nghỉ của Giám đốc được ghi nhận',message:`${created.code}: ${body.start_date} → ${body.end_date} (${days} ngày); không có thành viên Ban Giám đốc khác để duyệt`,status:'unread'});
-   return {id:created.id,code:created.code,status:'approved',decision_via:'recorded_no_superior'};
+   return {id:created.id,code:created.code,status:'pending'};
   });
  }
  // Approval delegation while the approver is absent: recorded on the delegator, audited, revocable.
@@ -126,13 +132,13 @@ export default async function handle(ctx) {
  if(path==='/leave/delegations'&&method==='POST'){
   requireRole(user,'leave.delegate');const users=await all('users');const me=users.find(u=>String(u.id)===String(user.id));
   const delegate=users.find(u=>String(u.id)===String(body.to_user_id)||u.username===body.to_username);
-  const problem=delegationProblem({delegator:me,delegate,start_date:body.start_date,end_date:body.end_date,reason:body.reason});if(problem)fail(422,problem);
+  const problem=delegationProblem({delegator:me,delegate,start_date:body.start_date,end_date:body.end_date,reason:body.reason,emps});if(problem)fail(422,problem);
   const list=me.approval_delegations??[];
   if(list.some(d=>!d.revoked_at&&d.start_date<=body.end_date&&d.end_date>=body.start_date))fail(409,'Đã có ủy quyền trùng thời gian; hãy thu hồi trước');
   const d={id:`UQ${Date.now().toString(36)}${crypto.randomUUID().slice(0,8)}`,to_user_id:delegate.id,start_date:body.start_date,end_date:body.end_date,reason:str(body.reason),created_at:new Date().toISOString()};
   await update('users',me.id,{approval_delegations:[...list,d]});await makeAudit(user,'approval.delegate',delegate.username,null,d);return d;
  }
- const revokeMatch=path.match(/^\/leave\/delegations\/([A-Za-z0-9]+)\/revoke$/);
+ const revokeMatch=path.match(/^\/leave\/delegations\/([A-Za-z0-9_-]+)\/revoke$/);
  if(revokeMatch&&method==='POST'){
   requireRole(user,'leave.delegate');const me=(await all('users')).find(u=>String(u.id)===String(user.id));const list=me.approval_delegations??[];
   const d=list.find(x=>x.id===revokeMatch[1]);if(!d)fail(404,'Không tìm thấy ủy quyền');if(d.revoked_at)fail(409,'Ủy quyền đã thu hồi');
@@ -142,7 +148,7 @@ export default async function handle(ctx) {
  const leaveMatch=path.match(/^\/leave\/(\d+)\/decision$/);
  if(leaveMatch&&method==='POST'){
   requireRole(user,'leave.approve');const users=await all('users');return withTransaction(async()=>{const l=await lockRow('leave',leaveMatch[1]);if(!l||!emap.get(l.employee_id))fail(403,'Ngoài phạm vi quản lý');
-  const right=canDecide({approver:user,employee:emap.get(l.employee_id),users,emps,date:l.start_date});if(!right.ok)fail(403,right.reason);
+  const right=canDecide({approver:user,employee:emap.get(l.employee_id),users,emps,date:today()});if(!right.ok)fail(403,right.reason);
   if(l.status!=='pending')fail(409,'Đơn đã được xử lý');if(typeof body.approve!=='boolean')fail(422,'Quyết định phải là true hoặc false');
   if(blockedRange(await all('periods'),l.start_date,l.end_date))fail(409,'Không xử lý đơn thuộc kỳ công đã khóa');
   if(!body.approve&&!str(body.note))fail(422,'Cần nhập lý do từ chối');

@@ -56,7 +56,7 @@ test('#21 forged tokens: alg none, swapped payload, other secret, revoked by loc
   const target = users.find(u => u.username === 'head2'); let t = await login('head2');
   assert.equal((await call(`/accounts/${target.id}/lock`, { method: 'POST', token: T.admin })).status, 200);
   assert.equal((await call('/auth/me', { token: t })).status, 401, 'locked');
-  assert.equal((await call('/auth/login', { method: 'POST', body: { username: 'head2', password: 'Demo@12345678' } })).status, 401);
+  assert.equal((await call('/auth/login', { method: 'POST', body: { username: 'head2', password: 'Demo@12345678' } })).status, 403, 'locked account: explicit message only after a correct password');
   assert.equal((await call(`/accounts/${target.id}/lock`, { method: 'POST', token: T.admin })).status, 200);
   t = await login('head2');
   assert.equal((await call(`/accounts/${target.id}/reset-password`, { method: 'POST', token: T.admin, body: { password: 'short' } })).status, 422);

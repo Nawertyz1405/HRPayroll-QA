@@ -1,3 +1,4 @@
+import { deputyAuthority } from '../approval.mjs';
 import { all, select, insert, bulk, update, lockRow, withTransaction } from '../db.mjs';
 import { minutes } from '../calculations/work-time.mjs';
 import { requireRole, fail } from '../auth.mjs';
@@ -28,7 +29,7 @@ export default async function handle(ctx) {
   return user.employee_id?(await select('ot_assignments',{employeeIds:[user.employee_id]})).filter(a=>a.status!=='cancelled'):[];
  }
  if(path==='/overtime-assignments'&&method==='GET'){
-  requireRole(user,'ot.assign');
+  requireRole(user,'ot.assign');if(!deputyAuthority(user,await all('users'),ctx.emps,new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Ho_Chi_Minh'})))fail(403,'Phó phòng chưa có ủy quyền hợp lệ');
   const [assignments,orders]=await Promise.all([all('ot_assignments'),all('production_orders')]);
   const members=new Map(scope.map(e=>[e.id,e]));
   const departments=new Set(scope.map(e=>e.department_id));
@@ -41,17 +42,20 @@ export default async function handle(ctx) {
  }
  if((path==='/overtime-assignments'||path==='/overtime-assignments/preview')&&method==='POST'){
   const preview=path.endsWith('/preview');
-  requireRole(user,'ot.assign');const codes=Array.isArray(body.employee_codes)?body.employee_codes:[];
+  requireRole(user,'ot.assign');if(!deputyAuthority(user,await all('users'),ctx.emps,new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Ho_Chi_Minh'})))fail(403,'Phó phòng chưa có ủy quyền hợp lệ');const codes=Array.isArray(body.employee_codes)?body.employee_codes:[];
   if(!isCalendarDate(body.work_date))fail(422,'Ngày làm thêm không hợp lệ');
   const start=body.start_time,end=body.end_time;
   const hasTimes=start!=null||end!=null;
   const timePattern=/^(?:[01]\d|2[0-3]):[0-5]\d$/;
+  if(!hasTimes||!str(body.reason))fail(422,'Cần giờ bắt đầu, kết thúc và lý do tăng ca');
   if(hasTimes&&(!timePattern.test(start)||!timePattern.test(end)||start===end))fail(422,'Giờ bắt đầu và giờ kết thúc tăng ca không hợp lệ');
   const hours=hasTimes?((minutes(end)-minutes(start)+1440)%1440)/60:Number(body.hours);
   if(!Number.isFinite(hours)||hours<=0||hours>12)fail(422,'Số giờ làm thêm không hợp lệ');
   const targets=scope.filter(e=>codes.includes(e.code)&&e.status==='active').sort((a,b)=>a.id-b.id);
   if(!targets.length)fail(422,'Chưa chọn nhân viên thuộc phạm vi');
   if(new Set(codes).size!==targets.length)fail(403,'Có nhân viên ngoài phạm vi hoặc không hoạt động');
+  if(targets.some(e=>String(e.id)===String(user.employee_id)))fail(403,'Không tự phân công tăng ca');
+  if(targets.some(e=>e.block!=='production'))fail(403,'Chỉ phân công tăng ca cho khối sản xuất');
   if(user.role==='foreman'&&targets.some(e=>e.block!=='production'||(body.production_team!=null&&(e.production_team||'')!==body.production_team)))fail(403,'Nhân viên ngoài tổ sản xuất đã chọn');
   return withTransaction(async()=>{
     for(const target of targets)await lockRow('employees',target.id);
@@ -87,6 +91,7 @@ export default async function handle(ctx) {
       // Use the same rest day and regular-hours rules when assigning and recording overtime.
       const c=contracts.filter(x=>x.employee_id===e.id&&x.start_date<=date&&(!contractLastDate(x)||contractLastDate(x)>=date)&&
         (x.status!=='terminated'||x.terminated_on)).sort((a,b)=>b.start_date.localeCompare(a.start_date))[0];
+      if(!c){skipped.push(e.code+': không có hợp đồng hiệu lực');continue;}
       const holiday=holidays.some(h=>h.day===date&&PAID_HOLIDAY_KINDS.has(h.kind??'national')&&
         (!h.applies_to||h.applies_to==='all'||h.applies_to===e.block));
       const restDay=holiday||isWeeklyRestDay({date,employee:e,contract:c,config,assignedShift:assignmentByEmployee.get(e.id)});
@@ -117,7 +122,7 @@ export default async function handle(ctx) {
  }
  const cancelMatch=path.match(/^\/overtime-assignments\/(\d+)\/cancel$/);
  if(cancelMatch&&method==='POST'){
-  requireRole(user,'ot.assign');return withTransaction(async()=>{
+  requireRole(user,'ot.assign');if(!deputyAuthority(user,await all('users'),ctx.emps,new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Ho_Chi_Minh'})))fail(403,'Phó phòng chưa có ủy quyền hợp lệ');return withTransaction(async()=>{
     const item=await lockRow('ot_assignments',cancelMatch[1]);if(!item||!visible(user,emps,item.employee_id))fail(403,'Không có quyền');
     if(item.status==='cancelled')fail(409,'Phân công đã hủy');if(blockedDay(await all('periods'),item.work_date))fail(409,'Kỳ công đã khóa');
     await update('ot_assignments',item.id,{status:'cancelled',cancelled_by:user.id});await makeAudit(user,'ot.assign.cancel',item.id);return {status:'cancelled'};

@@ -1,3 +1,4 @@
+import {addOTContract} from './lib/ot-fixture.mjs';
 // Bảo hiểm doanh nghiệp đóng và phiên bản chính sách:
 // 1 đổi phiên bản chính sách bảo hiểm (TNLĐ-BNN 0,5% -> 0,3%) sau khi lập/mở lại bảng lương: phần DOANH NGHIỆP đóng và phiên bản
 //   chính sách có hiệu lực phải được so sánh; dòng lệch bị chặn trình/duyệt cho tới khi tính lại, và phiên bản mới phải được xác minh.
@@ -10,7 +11,7 @@ const h = await startMockApi({ history: false });
 const { call, login, db } = h;
 test.after(() => h.cleanup());
 const { lineDifferences } = await import('../03_BACKEND_API/lib/routes/payroll.mjs');
-const { otDayLimitReasons, OT_LIMIT_RULES } = await import('../03_BACKEND_API/lib/payroll.mjs');
+const { calculateEmployeePayroll, otDayLimitReasons, OT_LIMIT_RULES } = await import('../03_BACKEND_API/lib/payroll.mjs');
 
 const T = {};
 const post = (url, t, body = {}) => call(url, { method: 'POST', token: t, body });
@@ -44,9 +45,18 @@ test('mục 1: phiên bản bảo hiểm mới (TNLĐ-BNN 0,3%) sau khi mở l�
   const oldIns = (await db.all('policies')).find(x => x.id === sample.snapshot.policy_ids.insurance);
   assert.equal(Number(oldIns.co_tnld), 0.5);
   // Phiên bản mới: TNLĐ-BNN 0,3%, hiệu lực trong kỳ, CHƯA xác minh.
-  const { id: _i, version: _v, is_verified: _x, verified_by: _b, verification: _y, verification_history: _h, effective_to: _t, created_at: _c, updated_at: _u, created_by: _cb, ...rest } = oldIns;
+  const { emp_bhxh, emp_bhyt, emp_bhtn, co_bhxh, co_bhyt, co_bhtn, reference_salary, salary_cap } = oldIns;
+  const rest = { emp_bhxh, emp_bhyt, emp_bhtn, co_bhxh, co_bhyt, co_bhtn, reference_salary, salary_cap };
   const nv = await post('/policies/insurance', T.acc1, { ...rest, effective_from: addDay(p.start, 1), co_tnld: 0.3, instrument: 'QĐ công ty áp dụng TNLĐ-BNN 0,3% (QA)', source_url: 'https://vbpl.vn/qa-tnld' });
   assert.equal(nv.status, 200, JSON.stringify(nv.data)); assert.equal(nv.data.is_verified, false);
+  assert.deepEqual(nv.data.regional_bhtn_caps, oldIns.regional_bhtn_caps);
+  assert.equal(nv.data.salary_cap_bhtn, oldIns.salary_cap_bhtn);
+  const region = 2;
+  const cap = oldIns.regional_bhtn_caps[region];
+  const employee = { base_salary: cap + 1_000_000, insurance_salary: cap + 1_000_000, minimum_wage_region: region };
+  const payroll = calculateEmployeePayroll({ employee, taxPolicy: pols.tax[0], insurancePolicy: nv.data, period: p, standardDays: 26 });
+  assert.equal(payroll.bhtn, Math.round(cap * emp_bhtn / 100));
+  assert.equal(payroll.snapshot.company_insurance.bhtn, Math.round(cap * co_bhtn / 100));
   // Kiểm tra: dòng lệch phần doanh nghiệp đóng và phiên bản chính sách.
   const chk = await call(`/payroll/runs/${id}/check`, { token: T.acc1 });
   const row = chk.data.stale.find(x => x.code === sample.code);
@@ -106,18 +116,45 @@ test('mục 2: tra cứu chính sách không còn 4 giờ cố định; giới h
   assert.match(otDayLimitReasons({}).join(), /Chưa xác nhận chế độ/);
   // Phân công OT: cảnh báo theo chế độ của từng người (không còn "vượt 4 giờ/ngày" chung).
   const fm = await login('fm1');
-  const emps = (await call('/employees?page=1&q=SX', { token: fm })).data.items;
+  const emps = (await call('/employees?page=1&q=SX', { token: fm })).data.items.filter(e => e.code !== 'SX001'); // không tự phân công cho chính quản đốc
   const [a, b] = emps;
+  for (const e of [a,b]) await addOTContract(db,e);
   await db.update('employees', a.id, { ot_regime: 'daily' }); await db.update('employees', b.id, { ot_regime: 'weekly' });
   let d = addDay(new Date().toISOString().slice(0, 10), 7); while ([0, 6].includes(new Date(d + 'T00:00:00Z').getUTCDay())) d = addDay(d, 1);
-  const r = await post('/overtime-assignments', fm, { work_date: d, hours: 4, employee_codes: [a.code, b.code], reason: 'Đơn hàng gấp' });
-  assert.equal(r.status, 200, JSON.stringify(r.data)); assert.deepEqual(r.data.warnings, [], '4 giờ: theo ngày đạt, theo tuần 8 + 4 = 12 đạt');
+  const r = await post('/overtime-assignments', fm, { work_date: d, start_time: '18:00', end_time: '22:00', employee_codes: [a.code, b.code], reason: 'Đơn hàng gấp' });
+  assert.equal(r.status, 200, JSON.stringify(r.data)); assert.equal(r.data.created,2,JSON.stringify(r.data)); assert.deepEqual(r.data.warnings, [], '4 giờ: theo ngày đạt, theo tuần 8 + 4 = 12 đạt');
   const d2 = addDay(d, 1 + ([5].includes(new Date(d + 'T00:00:00Z').getUTCDay()) ? 2 : 0));
-  const r2 = await post('/overtime-assignments', fm, { work_date: d2, hours: 5, employee_codes: [a.code, b.code], reason: 'Đơn hàng gấp' });
+  const r2 = await post('/overtime-assignments', fm, { work_date: d2, start_time: '18:00', end_time: '23:00', employee_codes: [a.code, b.code], reason: 'Đơn hàng gấp' });
   assert.equal(r2.status, 200);
   assert.equal(r2.data.created,0);
   assert.equal(r2.data.skipped.length, 2, JSON.stringify(r2.data.skipped));
   assert.match(r2.data.skipped.find(w => w.startsWith(a.code)), /Chế độ theo ngày: làm thêm 5 giờ, vượt 50%/);
   assert.match(r2.data.skipped.find(w => w.startsWith(b.code)), /Chế độ theo tuần: giờ bình thường \+ làm thêm 13 giờ/);
   assert.ok(r2.data.skipped.every(w => !/vượt 4 giờ\/ngày/.test(w)));
+});
+
+test('tính thử thuế, bảo hiểm và lương không ghi cấu hình hoặc bảng lương', async () => {
+  const before = await Promise.all([db.all('policies'), db.all('payroll_runs'), db.all('payroll_items')]);
+  const cases = [
+    ['tax', { brackets: [[null, 1]] }, 'tax'],
+    ['insurance', { co_tnld: 0.31 }, 'company_tnld'],
+    ['config', { ot_mult_weekday: 2.5 }, 'ot_pay'],
+  ];
+  for (const [kind, overrides, field] of cases) {
+    const result = await post('/policies/preview', T.acc1, { kind, overrides, salary: 80_000_000, region: 2 });
+    assert.equal(result.status, 200, JSON.stringify(result.data));
+    assert.notEqual(result.data.before[field], result.data.after[field]);
+    for (const side of ['before', 'after']) {
+      const detail = result.data[side];
+      assert.equal(Math.round(detail.tax_calculation.brackets.reduce((sum, b) => sum + b.amount, 0)), detail.tax);
+      assert.equal(detail.insurance_types.bhtn.employee, detail.bhtn);
+      assert.equal(detail.insurance_types.bhtn.company, detail.company_bhtn);
+    }
+    assert.equal(result.data.before.bhtn, result.data.after.bhtn);
+  }
+  const invalid = await post('/policies/preview', T.acc1, { kind: 'tax', overrides: { brackets: [[1000, 5]] }, salary: 80_000_000, region: 2 });
+  assert.equal(invalid.status, 422);
+  const worker = await login('sx010');
+  assert.equal((await post('/policies/preview', worker, { kind: 'config', overrides: {}, salary: 80_000_000, region: 2 })).status, 403);
+  assert.deepEqual(await Promise.all([db.all('policies'), db.all('payroll_runs'), db.all('payroll_items')]), before);
 });

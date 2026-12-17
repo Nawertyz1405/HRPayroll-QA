@@ -1,3 +1,4 @@
+import { settlementEstimate } from './settlement.mjs';
 const fail=(status,detail)=>{throw Object.assign(new Error(detail),{status});};
 import { calculateEmployeePayroll, selectEffectivePolicy } from '../payroll.mjs';
 import { standardDaysFor, scheduledDates } from './work-calendar.mjs';
@@ -60,9 +61,14 @@ export function calculatePeriodPayroll({ employees, attendance, overtime, adjust
     const employeeOvertime = otByEmployee.get(employee.id) ?? [];
     const isEmployed = (!employee.hired_on || employee.hired_on <= period.end)
       && (employee.status === 'active' || (employee.resigned_on && employee.resigned_on >= period.start));
-    const hasSettlement = reconciliations.some(r => r.employee_delta || r.company_delta || r.warning) || periodAdjustments.length > 0;
+    const termination = employee.resigned_on;
+    const ended = own.find(c=>c.terminated_on===termination&&c.status==='terminated');
+    const reason = employee.settlement_reason ?? (ended?.termination_initiated_by==='expiry'?'contract_expiry':ended?.termination_initiated_by==='mutual'?'mutual':ended?.termination_initiated_by==='employer'?'employer_unilateral':'resign_with_notice');
+    const settlement = termination && termination>=period.start && termination<=period.end && !prior.some(i=>i.snapshot?.termination_settlement?.termination_date===termination)
+      ? settlementEstimate({employee,contracts:own,leaves:leavesByEmployee.get(employee.id)??[],terminationDate:termination,reason,config}) : null;
+    const hasSettlement = !!settlement || reconciliations.some(r => r.employee_delta || r.company_delta || r.warning) || periodAdjustments.length > 0;
     if (!isEmployed && !employeeAttendance.length && !employeeOvertime.length && !hasSettlement) return null;
-    const settlementOnly = !isEmployed && !employeeAttendance.length && !employeeOvertime.length;
+    const settlementOnly = (!isEmployed || !!settlement) && !employeeAttendance.length && !employeeOvertime.length;
     const contractAtEnd = own.filter(c => eligible(c) && c.start_date <= period.end && (!contractLastDate(c) || contractLastDate(c) >= period.start))
       .sort((a, b) => String(b.start_date).localeCompare(String(a.start_date)))[0] ?? null;
     // paid holiday on a scheduled day (fixed weekly calendar) without an attendance row -> paid leave row.
@@ -95,16 +101,17 @@ export function calculatePeriodPayroll({ employees, attendance, overtime, adjust
     return calculateEmployeePayroll({ employee, attendance: employeeAttendance, overtime: employeeOvertime,
       adjustments: periodAdjustments, contracts: own, config, taxPolicy, insurancePolicy, period,
       standardDays: standard.days, standardSource: standard.source, standardDaysByContract, insuranceMonth,
-      insuranceReconciliation: reconciliations, otYearToDateHours, otHistory, settlementOnly, priorAttendance:ownAttendance.filter(a=>a.work_date<period.start) });
+      terminationSettlement: settlement, insuranceReconciliation: reconciliations, otYearToDateHours, otHistory, settlementOnly, priorAttendance:ownAttendance.filter(a=>a.work_date<period.start) });
   }).filter(Boolean);
 }
 
 /** employees that need a payroll line in a period but have none in any live run of that period. */
-export function employeesNeedingLine({ runs, items, period, attendance, overtime = [], adjustments = [] }) {
+export function employeesNeedingLine({ runs, items, period, attendance, overtime = [], adjustments = [], employees = [] }) {
   const live = new Set(runs.filter(r => r.year === period.year && r.month === period.month && r.status !== 'rejected').map(r => r.id));
   const paid = new Set(items.filter(i => live.has(i.run_id)).map(i => i.employee_id));
   const inP = d => d >= period.start && d <= period.end;
   const need = new Set();
+  for(const e of employees)if(e.resigned_on&&inP(e.resigned_on)&&!paid.has(e.id))need.add(e.id);
   for (const a of attendance) if (inP(a.work_date) && Number(a.work_day) > 0 && !paid.has(a.employee_id)) need.add(a.employee_id);
   for (const o of overtime) if (inP(o.work_date) && o.status === 'approved' && !paid.has(o.employee_id)) need.add(o.employee_id);
   for (const a of adjustments) if (Number(a.year) === period.year && Number(a.month) === period.month && !paid.has(a.employee_id)) need.add(a.employee_id);

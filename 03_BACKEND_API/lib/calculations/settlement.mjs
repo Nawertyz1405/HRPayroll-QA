@@ -6,6 +6,7 @@
 //    average salary of the 6 months before termination per year of work, counting only time NOT covered by unemployment
 //    insurance; a remainder up to 6 months counts as half a year, more than 6 months as a full year (Điều 8 NĐ 145/2020).
 //    Not payable when the employee is entitled to retire or quits without a legal basis (khoản 1 Điều 46).
+import { officeWorkDays, DEFAULT_PRODUCTION_WORK_DAYS } from './work-calendar.mjs';
 import { annualLeaveDetail } from '../periods.mjs';
 
 const addMonths = (d, n) => { const t = new Date(d + 'T00:00:00Z'); t.setUTCMonth(t.getUTCMonth() + n); return t.toISOString().slice(0, 10); };
@@ -21,7 +22,7 @@ const monthsBetween = (a, b) => { // whole months from a to b (inclusive of b's 
 const lastDay = c => c.terminated_on ?? c.end_date ?? null;
 const covers = (c, d) => c.start_date <= d && (!lastDay(c) || lastDay(c) >= d);
 
-export function settlementEstimate({ employee, contracts, leaves, terminationDate, reason = 'resign_with_notice' }) {
+export function settlementEstimate({ employee, contracts, leaves, terminationDate, reason = 'resign_with_notice', config = {} }) {
   const date = terminationDate;
   const year = Number(date.slice(0, 4));
   const ent = annualLeaveDetail({ ...employee, resigned_on: date }, year);
@@ -31,9 +32,9 @@ export function settlementEstimate({ employee, contracts, leaves, terminationDat
   // previous month salary and normal working days
   const prevEnd = new Date(Date.UTC(year, Number(date.slice(5, 7)) - 1, 0)).toISOString().slice(0, 10);
   const prevStart = prevEnd.slice(0, 8) + '01';
-  const own = contracts.filter(c => c.employee_id === employee.id).sort((a, b) => a.start_date.localeCompare(b.start_date));
+  const own = contracts.filter(c => c.employee_id === employee.id && (c.status !== 'terminated' || c.terminated_on) && c.start_date <= date).sort((a, b) => a.start_date.localeCompare(b.start_date));
   const prevContract = own.filter(c => covers(c, prevEnd)).at(-1) ?? own.filter(c => covers(c, date)).at(-1) ?? own.at(-1) ?? null;
-  const week = employee.block === 'production' ? [1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5];
+  const week = employee.block === 'production' && !prevContract?.work_days ? DEFAULT_PRODUCTION_WORK_DAYS : [...officeWorkDays(config, prevContract)];
   let normalDays = 0; for (let t = Date.parse(prevStart + 'T00:00:00Z'); t <= Date.parse(prevEnd + 'T00:00:00Z'); t += 86400000) if (week.includes(new Date(t).getUTCDay())) normalDays++;
   // contract salary per month: monthly contracts as written; daily / hourly contracts (part-time) converted with the
   // agreed hours per day and the normal working days of the month (otherwise an hourly worker's leave would be paid 0)
@@ -51,7 +52,7 @@ export function settlementEstimate({ employee, contracts, leaves, terminationDat
     if (c.start_date > date) continue;
     const end = [lastDay(c) ?? date, date].sort()[0];
     const m = monthsBetween(c.start_date, end);
-    const insured = c.kind !== 'probation' && !c.is_seasonal && (c.kind === 'indefinite' || monthsBetween(c.start_date, lastDay(c) ?? date) >= 1);
+    const insured = !['probation','internship'].includes(c.kind) && !c.is_seasonal && (c.kind === 'indefinite' || monthsBetween(c.start_date, lastDay(c) ?? date) >= 1);
     if (!insured) uncoveredMonths += m;
   }
   const excluded = ['retirement', 'unlawful_resign'].includes(reason);

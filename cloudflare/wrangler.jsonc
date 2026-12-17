@@ -1,0 +1,23 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "hrpayroll",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "../04_FRONTEND_WEB/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api", "/api/*"]
+  },
+  // ONE production database: the existing PostgreSQL (Supabase). Create with:
+  //   npx wrangler hyperdrive create hrpayroll-db --connection-string="postgres://..."   (run on your machine)
+  // and paste the returned id below. Local dev uses localConnectionString / CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE.
+  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "REPLACE_WITH_HYPERDRIVE_ID" }],
+  "vars": { "HRPAYROLL_ALLOWED_ORIGIN": "" },
+  // Secrets (never in this file): npx wrangler secret put HRPAYROLL_JWT_SECRET
+  "observability": { "enabled": true },
+  // Login (scrypt ≈ 26 ms CPU) and payroll runs (200 employees ≈ 36 ms CPU) exceed the Workers Free 10 ms limit:
+  // this Worker needs Workers Paid. See docs/ARCHITECTURE.md §4.
+  "limits": { "cpu_ms": 30000 }
+}

@@ -66,7 +66,7 @@ async function runDrift({run,runs,items,emps,period}){
   const fresh=new Map(rows.map(r=>[r.employee_id,r]));
   const stale=[];
   for(const item of runItems){const row=fresh.get(item.employee_id)??null;const diff=lineDifferences(item,row);if(diff.length)stale.push({item,row,diff});}
-  const missing=employeesNeedingLine({runs,items,period,attendance:inputs.attendance,overtime:inputs.overtime,adjustments:inputs.adjustments});
+  const missing=employeesNeedingLine({employees:emps,runs,items,period,attendance:inputs.attendance,overtime:inputs.overtime,adjustments:inputs.adjustments});
   return {stale,missing};
 }
 const driftView=(d,emps)=>({stale:d.stale.map(x=>({employee_id:x.item.employee_id,code:x.item.code,name:x.item.name,changes:x.diff})),
@@ -146,7 +146,7 @@ export default async function handle(ctx) {
       if(!period||period.status!=='locked')fail(409,'Kỳ công chưa khóa');
       const freshItems=await all('payroll_items'); // re-read under the run lock: concurrent calls cannot add a line twice
       const inputs=await periodInputs(runs,freshItems,period);
-      const missing=employeesNeedingLine({runs,items:freshItems,period,attendance:inputs.attendance,overtime:inputs.overtime,adjustments:inputs.adjustments});
+      const missing=employeesNeedingLine({employees:emps,runs,items:freshItems,period,attendance:inputs.attendance,overtime:inputs.overtime,adjustments:inputs.adjustments});
       if(!missing.size)return {added:0,employees:[]};
       const rows=calculatePeriodPayroll({employees:emps,...inputs,policies:await all('policies'),period:{...period,payment_date:run.payment_date??period.end},onlyEmployeeIds:missing,otReviews:run.ot_reviews??null,nightReviews:run.night_reviews??null});
       const saved=await bulk('payroll_items',rows.map(row=>({...row,run_id:run.id})));
@@ -290,7 +290,8 @@ export default async function handle(ctx) {
       : [[],[]];
     const contracts=Map.groupBy(contractRows,c=>c.employee_id);
     const period=storedPeriods.find(p=>p.year===run.year&&p.month===run.month)??periodBounds(run.year,run.month);
-    const enriched=rows.map(row=>({...row,contract_info:payrollContractInfo(row.snapshot??{},contracts.get(row.employee_id)??[],period)}));
+    const employeeMap=new Map(emps.map(e=>[e.id,e]));
+    const enriched=rows.map(row=>({...row,profile_position:employeeMap.get(row.employee_id)?.position??null,profile_dependents:employeeMap.get(row.employee_id)?.dependents??null,contract_info:payrollContractInfo(row.snapshot??{},contracts.get(row.employee_id)??[],period)}));
     const departments=Object.create(null);
     const contract_kinds={};
     const work_types={};
